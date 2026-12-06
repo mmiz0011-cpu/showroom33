@@ -14,10 +14,12 @@ async function bootstrap(): Promise<void> {
 
   app.use(helmet());
   app.enableCors({
-    origin: corsOrigins,
+    origin: [
+      'http://localhost:3000',
+      'https://showroom33-tau.vercel.app',
+      /\.vercel\.app$/,
+    ],
     credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
   });
   app.useGlobalPipes(new ValidationPipe({
     whitelist: true,
