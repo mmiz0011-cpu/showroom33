@@ -36,7 +36,7 @@ interface Slot {
     endDate: string;
     status: string;
     totalAmount: string;
-    product: { name: string; promoCode: string };
+    product: any;
     seller: { user: { email: string } };
   };
 }
@@ -627,7 +627,7 @@ export default function DashboardPage() {
                 <p className="text-gray-500 text-sm">Пока нет слотов</p>
               ) : (
                 <div className="space-y-2">
-                  {point.slots.map((slot) => {
+                  {(point?.slots || []).map((slot) => {
                     const isExpanded = expandedSlotId === slot.id;
                     const scanStats = slotScanStats[slot.id];
                     const slotPublicUrl = `${APP_URL}/s/${slot.id}`;
