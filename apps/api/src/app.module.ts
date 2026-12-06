@@ -11,6 +11,7 @@ import { PointsModule } from './modules/points/points.module';
 import { SlotsModule } from './modules/slots/slots.module';
 import { BookingsModule } from './modules/bookings/bookings.module';
 import { ScansModule } from './modules/scans/scans.module';
+import { AdminModule } from './modules/admin/admin.module';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { ScansModule } from './modules/scans/scans.module';
     SlotsModule,
     BookingsModule,
     ScansModule,
+    AdminModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })

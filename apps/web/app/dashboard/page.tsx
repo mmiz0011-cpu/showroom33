@@ -545,6 +545,14 @@ export default function DashboardPage() {
       </header>
 
       <div className="max-w-6xl mx-auto px-6 py-6">
+        {user.role === 'ADMIN' && (
+          <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
+            <h2 className="text-lg font-semibold text-gray-900 mb-2">🛠️ Панель администратора</h2>
+            <p className="text-sm text-gray-600 mb-3">Управление пользователями, франчайзи, тарифами и статистикой платформы.</p>
+            <a href="/admin" className="inline-block bg-blue-600 text-white px-5 py-2 rounded-lg text-sm font-medium hover:bg-blue-700">Перейти в админ-панель</a>
+          </div>
+        )}
+
         <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
           <h2 className="text-lg font-semibold text-gray-900 mb-1">Добро пожаловать, {user.email}</h2>
           <p className="text-sm text-gray-600">Роль: <span className="font-medium">{user.role === 'SELLER' ? 'Продавец' : user.role === 'FRANCHISEE' ? 'Франчайзи' : user.role}</span></p>
