@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 
 interface Slot {
@@ -36,6 +36,7 @@ export default function PublicSlotPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const scanRecorded = useRef(false);
 
   useEffect(() => {
     async function load() {
@@ -48,6 +49,25 @@ export default function PublicSlotPage() {
         }
         const data = await res.json();
         setSlot(data);
+
+        // Записываем сканирование ОДИН раз (защита от Strict Mode)
+        if (!scanRecorded.current) {
+          scanRecorded.current = true;
+          try {
+            await fetch('http://localhost:4000/scans', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                slotId: params.id,
+                productId: data.currentBooking?.product?.id || null,
+                utmSource: 'qr_code',
+                utmShelf: data.number,
+              }),
+            });
+          } catch (err) {
+            console.error('Не удалось записать сканирование:', err);
+          }
+        }
       } catch {
         setError('Не удалось загрузить данные');
       } finally {

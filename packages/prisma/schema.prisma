@@ -135,7 +135,8 @@ model Product {
   promoCode   String        @unique @map("promo_code")
   status      ProductStatus @default(DRAFT)
 
-  bookings    Booking[]
+  bookings  Booking[]
+  scans     Scan[]
 
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
@@ -172,6 +173,8 @@ model Scan {
   id        String   @id @default(cuid())
   slotId    String   @map("slot_id")
   slot      Slot     @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  productId String?  @map("product_id")
+  product   Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
   utmSource String?  @map("utm_source")
   utmShelf  String?  @map("utm_shelf")
   utmItem   String?  @map("utm_item")
@@ -179,6 +182,7 @@ model Scan {
   scannedAt DateTime @default(now()) @map("scanned_at")
 
   @@index([slotId, scannedAt])
+  @@index([productId])
   @@map("scans")
 }
 

@@ -49,6 +49,7 @@ export default function DashboardPage() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // Селлер
   const [products, setProducts] = useState<Product[]>([]);
   const [form, setForm] = useState({ name: '', promoCode: '', description: '' });
   const [submitting, setSubmitting] = useState(false);
@@ -61,50 +62,81 @@ export default function DashboardPage() {
   const [bookingDates, setBookingDates] = useState({ start: '', end: '' });
   const [bookingError, setBookingError] = useState('');
   const [bookingSuccess, setBookingSuccess] = useState('');
-
   const [editModal, setEditModal] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editForm, setEditForm] = useState({ name: '', description: '', wbUrl: '', ozonUrl: '', promoCode: '' });
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState('');
   const [editSuccess, setEditSuccess] = useState('');
+  const [sellerStats, setSellerStats] = useState<any>(null);
 
+  // Франчайзи
   const [point, setPoint] = useState<Point | null>(null);
+  const [pointStats, setPointStats] = useState<any>(null);
   const [newSlotForm, setNewSlotForm] = useState({ number: '', zone: 'STANDARD' });
   const [creatingSlot, setCreatingSlot] = useState(false);
   const [slotError, setSlotError] = useState('');
+  const [expandedSlotId, setExpandedSlotId] = useState<string | null>(null);
+  const [slotScanStats, setSlotScanStats] = useState<Record<string, any>>({});
+  const [dateFilter, setDateFilter] = useState({ startDate: '', endDate: '' });
 
-  // URL-переменная для QR (в продакшене — из env)
   const APP_URL = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
 
   async function loadProducts(tok: string) {
-    const res = await fetch('http://localhost:4000/sellers/products', {
-      headers: { Authorization: `Bearer ${tok}` },
-    });
+    const res = await fetch('http://localhost:4000/sellers/products', { headers: { Authorization: `Bearer ${tok}` } });
     if (res.ok) setProducts(await res.json());
   }
 
   async function loadFreeSlots(tok: string) {
     setSlotsLoading(true);
     try {
-      const res = await fetch('http://localhost:4000/sellers/available-slots', {
-        headers: { Authorization: `Bearer ${tok}` },
-      });
+      const res = await fetch('http://localhost:4000/sellers/available-slots', { headers: { Authorization: `Bearer ${tok}` } });
       if (res.ok) setSlots(await res.json());
-    } finally {
-      setSlotsLoading(false);
-    }
+    } finally { setSlotsLoading(false); }
   }
 
   async function loadPoint(tok: string) {
     try {
-      const res = await fetch('http://localhost:4000/franchisee/point', {
-        headers: { Authorization: `Bearer ${tok}` },
-      });
-      if (res.ok) setPoint(await res.json());
-    } catch (err) {
-      console.error(err);
+      const res = await fetch('http://localhost:4000/franchisee/point', { headers: { Authorization: `Bearer ${tok}` } });
+      if (res.ok) {
+        const data = await res.json();
+        setPoint(data);
+        await loadPointStats(tok, data.id);
+      }
+    } catch (err) { console.error(err); }
+  }
+
+  async function loadPointStats(tok: string, pointId: string) {
+    const params = new URLSearchParams();
+    if (dateFilter.startDate) params.set('startDate', dateFilter.startDate);
+    if (dateFilter.endDate) params.set('endDate', dateFilter.endDate + 'T23:59:59');
+    const res = await fetch(`http://localhost:4000/scans/point/${pointId}?${params}`, {
+      headers: { Authorization: `Bearer ${tok}` },
+    });
+    if (res.ok) setPointStats(await res.json());
+  }
+
+  async function loadSlotScanStats(tok: string, slotId: string) {
+    const params = new URLSearchParams();
+    if (dateFilter.startDate) params.set('startDate', dateFilter.startDate);
+    if (dateFilter.endDate) params.set('endDate', dateFilter.endDate + 'T23:59:59');
+    const res = await fetch(`http://localhost:4000/scans/slot/${slotId}?${params}`, {
+      headers: { Authorization: `Bearer ${tok}` },
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setSlotScanStats(prev => ({ ...prev, [slotId]: data }));
     }
+  }
+
+  async function loadSellerStats(tok: string) {
+    const params = new URLSearchParams();
+    if (dateFilter.startDate) params.set('startDate', dateFilter.startDate);
+    if (dateFilter.endDate) params.set('endDate', dateFilter.endDate + 'T23:59:59');
+    const res = await fetch(`http://localhost:4000/scans/seller?${params}`, {
+      headers: { Authorization: `Bearer ${tok}` },
+    });
+    if (res.ok) setSellerStats(await res.json());
   }
 
   useEffect(() => {
@@ -113,120 +145,79 @@ export default function DashboardPage() {
 
     async function load() {
       try {
-        const res = await fetch('http://localhost:4000/users/me', {
-          headers: { Authorization: `Bearer ${tok}` },
-        });
-        if (!res.ok) {
-          localStorage.removeItem('accessToken');
-          router.push('/login');
-          return;
-        }
+        const res = await fetch('http://localhost:4000/users/me', { headers: { Authorization: `Bearer ${tok}` } });
+        if (!res.ok) { localStorage.removeItem('accessToken'); router.push('/login'); return; }
         const data = await res.json();
         setUser(data);
 
         if (data.role === 'SELLER') {
-          await loadProducts(tok);
+          await Promise.all([loadProducts(tok), loadSellerStats(tok)]);
         } else if (data.role === 'FRANCHISEE') {
           await loadPoint(tok);
         }
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
+      } catch (err) { console.error(err); }
+      finally { setLoading(false); }
     }
-
     load();
   }, [router]);
 
+  // Перегрузить статистику при изменении фильтра
+  useEffect(() => {
+    const tok = localStorage.getItem('accessToken');
+    if (!tok || !user) return;
+    if (user.role === 'FRANCHISEE' && point) {
+      loadPointStats(tok, point.id);
+    } else if (user.role === 'SELLER') {
+      loadSellerStats(tok);
+    }
+  }, [dateFilter]);
+
   async function handleCreateProduct(e: React.FormEvent) {
     e.preventDefault();
-    setSubmitting(true);
-    setFormError('');
+    setSubmitting(true); setFormError('');
     const tok = localStorage.getItem('accessToken');
     if (!tok) return;
-
     try {
       const res = await fetch('http://localhost:4000/sellers/products', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
-        body: JSON.stringify({
-          name: form.name,
-          promoCode: form.promoCode,
-          description: form.description || undefined,
-        }),
+        body: JSON.stringify({ name: form.name, promoCode: form.promoCode, description: form.description || undefined }),
       });
       const data = await res.json();
-      if (!res.ok) {
-        setFormError(typeof data.message === 'string' ? data.message : 'Ошибка создания товара');
-      } else {
-        setForm({ name: '', promoCode: '', description: '' });
-        await loadProducts(tok);
-      }
-    } catch {
-      setFormError('Не удалось отправить на сервер');
-    } finally {
-      setSubmitting(false);
-    }
+      if (!res.ok) setFormError(typeof data.message === 'string' ? data.message : 'Ошибка');
+      else { setForm({ name: '', promoCode: '', description: '' }); await loadProducts(tok); }
+    } catch { setFormError('Не удалось отправить'); }
+    finally { setSubmitting(false); }
   }
 
   function openEditModal(product: Product) {
     setEditingProduct(product);
-    setEditForm({
-      name: product.name,
-      description: product.description || '',
-      wbUrl: product.wbUrl || '',
-      ozonUrl: product.ozonUrl || '',
-      promoCode: product.promoCode,
-    });
-    setEditModal(true);
-    setEditError('');
-    setEditSuccess('');
+    setEditForm({ name: product.name, description: product.description || '', wbUrl: product.wbUrl || '', ozonUrl: product.ozonUrl || '', promoCode: product.promoCode });
+    setEditModal(true); setEditError(''); setEditSuccess('');
   }
 
   async function handleUpdateProduct(e: React.FormEvent) {
     e.preventDefault();
     if (!editingProduct) return;
-    setEditSaving(true);
-    setEditError('');
-    setEditSuccess('');
+    setEditSaving(true); setEditError(''); setEditSuccess('');
     const tok = localStorage.getItem('accessToken');
     if (!tok) return;
-
     try {
       const res = await fetch(`http://localhost:4000/sellers/products/${editingProduct.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
-        body: JSON.stringify({
-          name: editForm.name,
-          description: editForm.description || undefined,
-          wbUrl: editForm.wbUrl || undefined,
-          ozonUrl: editForm.ozonUrl || undefined,
-          promoCode: editForm.promoCode,
-        }),
+        body: JSON.stringify({ name: editForm.name, description: editForm.description || undefined, wbUrl: editForm.wbUrl || undefined, ozonUrl: editForm.ozonUrl || undefined, promoCode: editForm.promoCode }),
       });
       const data = await res.json();
-      if (!res.ok) {
-        setEditError(typeof data.message === 'string' ? data.message : 'Ошибка сохранения');
-      } else {
-        setEditSuccess('✅ Товар обновлён');
-        await loadProducts(tok);
-        setTimeout(() => setEditModal(false), 1500);
-      }
-    } catch {
-      setEditError('Не удалось отправить на сервер');
-    } finally {
-      setEditSaving(false);
-    }
+      if (!res.ok) setEditError(typeof data.message === 'string' ? data.message : 'Ошибка');
+      else { setEditSuccess('✅ Сохранено'); await loadProducts(tok); setTimeout(() => setEditModal(false), 1000); }
+    } catch { setEditError('Не удалось отправить'); }
+    finally { setEditSaving(false); }
   }
 
   function openBookingModal(product: Product) {
-    setSelectedProduct(product);
-    setBookingModal(true);
-    setBookingError('');
-    setBookingSuccess('');
-    setSelectedSlot('');
-    setBookingDates({ start: '', end: '' });
+    setSelectedProduct(product); setBookingModal(true);
+    setBookingError(''); setBookingSuccess(''); setSelectedSlot(''); setBookingDates({ start: '', end: '' });
     const tok = localStorage.getItem('accessToken');
     if (tok) loadFreeSlots(tok);
   }
@@ -234,43 +225,26 @@ export default function DashboardPage() {
   async function handleBooking(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedProduct || !selectedSlot) return;
-    setBookingError('');
-    setBookingSuccess('');
-
+    setBookingError(''); setBookingSuccess('');
     const tok = localStorage.getItem('accessToken');
     if (!tok) return;
-
     try {
       const res = await fetch('http://localhost:4000/sellers/bookings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
-        body: JSON.stringify({
-          slotId: selectedSlot,
-          productId: selectedProduct.id,
-          startDate: new Date(bookingDates.start).toISOString(),
-          endDate: new Date(bookingDates.end).toISOString(),
-        }),
+        body: JSON.stringify({ slotId: selectedSlot, productId: selectedProduct.id, startDate: new Date(bookingDates.start).toISOString(), endDate: new Date(bookingDates.end).toISOString() }),
       });
       const data = await res.json();
-      if (!res.ok) {
-        setBookingError(typeof data.message === 'string' ? data.message : 'Ошибка бронирования');
-      } else {
-        setBookingSuccess(`✅ Слот забронирован до ${new Date(bookingDates.end).toLocaleDateString('ru-RU')}`);
-        await loadFreeSlots(tok);
-        setTimeout(() => setBookingModal(false), 2000);
-      }
-    } catch {
-      setBookingError('Не удалось отправить на сервер');
-    }
+      if (!res.ok) setBookingError(typeof data.message === 'string' ? data.message : 'Ошибка');
+      else { setBookingSuccess(`✅ Забронирован до ${new Date(bookingDates.end).toLocaleDateString('ru-RU')}`); await loadFreeSlots(tok); setTimeout(() => setBookingModal(false), 1500); }
+    } catch { setBookingError('Не удалось отправить'); }
   }
 
   async function handleCreateSlot(e: React.FormEvent) {
     e.preventDefault();
-    setCreatingSlot(true);
-    setSlotError('');
+    setCreatingSlot(true); setSlotError('');
     const tok = localStorage.getItem('accessToken');
     if (!tok || !point) return;
-
     try {
       const res = await fetch(`http://localhost:4000/franchisee/points/${point.id}/slots`, {
         method: 'POST',
@@ -278,17 +252,10 @@ export default function DashboardPage() {
         body: JSON.stringify(newSlotForm),
       });
       const data = await res.json();
-      if (!res.ok) {
-        setSlotError(typeof data.message === 'string' ? data.message : 'Ошибка создания слота');
-      } else {
-        setNewSlotForm({ number: '', zone: 'STANDARD' });
-        await loadPoint(tok);
-      }
-    } catch {
-      setSlotError('Не удалось отправить на сервер');
-    } finally {
-      setCreatingSlot(false);
-    }
+      if (!res.ok) setSlotError(typeof data.message === 'string' ? data.message : 'Ошибка');
+      else { setNewSlotForm({ number: '', zone: 'STANDARD' }); await loadPoint(tok); }
+    } catch { setSlotError('Не удалось отправить'); }
+    finally { setCreatingSlot(false); }
   }
 
   async function downloadSlotQR(slotId: string, slotNumber: string) {
@@ -299,180 +266,405 @@ export default function DashboardPage() {
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url;
-      a.download = `qr-slot-${slotNumber}.png`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      a.href = url; a.download = `qr-slot-${slotNumber}.png`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
       URL.revokeObjectURL(url);
-    } catch {
-      alert('Не удалось скачать QR-код');
+    } catch { alert('Не удалось скачать QR'); }
+  }
+
+  function toggleSlot(slotId: string, tok: string) {
+    if (expandedSlotId === slotId) {
+      setExpandedSlotId(null);
+    } else {
+      setExpandedSlotId(slotId);
+      if (!slotScanStats[slotId]) {
+        loadSlotScanStats(tok, slotId);
+      }
     }
   }
 
   function getStatusBadge(status: string) {
-    const map: Record<string, string> = {
-      FREE: 'bg-green-100 text-green-700',
-      RESERVED: 'bg-yellow-100 text-yellow-700',
-      ACTIVE: 'bg-blue-100 text-blue-700',
-      ARCHIVED: 'bg-gray-100 text-gray-500',
-    };
-    const labels: Record<string, string> = {
-      FREE: 'Свободен',
-      RESERVED: 'Забронирован',
-      ACTIVE: 'Активен',
-      ARCHIVED: 'Архив',
-    };
-    return (
-      <span className={`text-xs px-2 py-1 rounded-full ${map[status] || 'bg-gray-100'}`}>
-        {labels[status] || status}
-      </span>
-    );
+    const map: Record<string, string> = { FREE: 'bg-green-100 text-green-700', RESERVED: 'bg-yellow-100 text-yellow-700', ACTIVE: 'bg-blue-100 text-blue-700', ARCHIVED: 'bg-gray-100 text-gray-500' };
+    const labels: Record<string, string> = { FREE: 'Свободен', RESERVED: 'Занят', ACTIVE: 'Активен', ARCHIVED: 'Архив' };
+    return <span className={`text-xs px-2 py-0.5 rounded-full ${map[status] || 'bg-gray-100'}`}>{labels[status] || status}</span>;
   }
 
   function getZoneBadge(zone: string) {
-    const map: Record<string, string> = {
-      STANDARD: 'bg-gray-100 text-gray-700',
-      PREMIUM: 'bg-purple-100 text-purple-700',
-      ENTRANCE: 'bg-orange-100 text-orange-700',
-    };
-    return <span className={`text-xs px-2 py-1 rounded-full ${map[zone] || 'bg-gray-100'}`}>{zone}</span>;
+    const map: Record<string, string> = { STANDARD: 'bg-gray-100 text-gray-700', PREMIUM: 'bg-purple-100 text-purple-700', ENTRANCE: 'bg-orange-100 text-orange-700' };
+    return <span className={`text-xs px-2 py-0.5 rounded-full ${map[zone] || 'bg-gray-100'}`}>{zone}</span>;
+  }
+
+  function formatDateTime(iso: string) {
+    const d = new Date(iso);
+    return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   }
 
   if (loading) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-gray-50">
-        <p className="text-gray-600">Загрузка...</p>
-      </main>
-    );
+    return <main className="flex min-h-screen items-center justify-center bg-gray-50"><p className="text-gray-600">Загрузка...</p></main>;
   }
-
   if (!user) return null;
 
   return (
     <main className="min-h-screen bg-gray-50">
       <header className="bg-white border-b border-gray-200">
-        <div className="max-w-5xl mx-auto px-6 py-4 flex justify-between items-center">
+        <div className="max-w-6xl mx-auto px-6 py-4 flex justify-between items-center">
           <h1 className="text-xl font-bold text-gray-900">🏪 Showroom 33</h1>
-          <button
-            onClick={() => {
-              localStorage.removeItem('accessToken');
-              localStorage.removeItem('refreshToken');
-              router.push('/login');
-            }}
-            className="text-sm text-gray-600 hover:text-gray-900"
-          >
-            Выйти
-          </button>
+          <button onClick={() => { localStorage.removeItem('accessToken'); localStorage.removeItem('refreshToken'); router.push('/login'); }} className="text-sm text-gray-600 hover:text-gray-900">Выйти</button>
         </div>
       </header>
 
-      <div className="max-w-5xl mx-auto px-6 py-8">
-        <div className="bg-white rounded-xl shadow-sm p-6 mb-6">
-          <h2 className="text-lg font-semibold text-gray-900 mb-2">
-            Добро пожаловать, {user.email}
-          </h2>
-          <p className="text-sm text-gray-600">
-            Роль: <span className="font-medium">{user.role === 'SELLER' ? 'Селлер' : user.role === 'FRANCHISEE' ? 'Франчайзи' : user.role}</span>
-          </p>
-          {user.seller && (
-            <p className="text-sm text-gray-600 mt-1">
-              Бренд: <span className="font-medium">{user.seller.brandName || 'Не указан'}</span>
-            </p>
-          )}
-          {user.franchisee && (
-            <p className="text-sm text-gray-600 mt-1">
-              Компания: <span className="font-medium">{user.franchisee.companyName || 'Не указана'}</span>
-              {user.franchisee.city && <span className="ml-2">· {user.franchisee.city}</span>}
-            </p>
-          )}
+      <div className="max-w-6xl mx-auto px-6 py-6">
+        {/* Профиль */}
+        <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
+          <h2 className="text-lg font-semibold text-gray-900 mb-1">Добро пожаловать, {user.email}</h2>
+          <p className="text-sm text-gray-600">Роль: <span className="font-medium">{user.role === 'SELLER' ? 'Селлер' : user.role === 'FRANCHISEE' ? 'Франчайзи' : user.role}</span></p>
+          {user.seller && <p className="text-sm text-gray-600">Бренд: <span className="font-medium">{user.seller.brandName || 'Не указан'}</span></p>}
+          {user.franchisee && <p className="text-sm text-gray-600">Компания: <span className="font-medium">{user.franchisee.companyName || 'Не указана'}</span>{user.franchisee.city && <span className="ml-2">· {user.franchisee.city}</span>}</p>}
         </div>
 
-        {user.role === 'SELLER' && (
+        {/* ===== ФРАНЧАЙЗИ ===== */}
+        {user.role === 'FRANCHISEE' && (
           <>
-            <div className="bg-white rounded-xl shadow-sm p-6 mb-6">
-              <h3 className="text-lg font-semibold text-gray-900 mb-4">Добавить товар</h3>
-              {formError && (
-                <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">{formError}</div>
-              )}
-              <form onSubmit={handleCreateProduct} className="space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Название *</label>
-                    <input
-                      type="text"
-                      value={form.name}
-                      onChange={(e) => setForm({ ...form, name: e.target.value })}
-                      required
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      placeholder="Например: Кухонный нож"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Промокод *</label>
-                    <input
-                      type="text"
-                      value={form.promoCode}
-                      onChange={(e) => setForm({ ...form, promoCode: e.target.value })}
-                      required
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      placeholder="Например: KNIFE15"
-                    />
+            {/* Общая статистика + фильтр по датам */}
+            {pointStats && (
+              <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
+                <div className="flex flex-wrap items-end justify-between gap-4 mb-4">
+                  <h3 className="text-lg font-semibold text-gray-900">📊 Статистика точки</h3>
+                  <div className="flex items-end gap-2 flex-wrap">
+                    <div>
+                      <label className="block text-xs text-gray-600 mb-1">С даты</label>
+                      <input type="date" value={dateFilter.startDate} onChange={(e) => setDateFilter({ ...dateFilter, startDate: e.target.value })} className="px-2 py-1 border border-gray-300 rounded text-sm" />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-gray-600 mb-1">По дату</label>
+                      <input type="date" value={dateFilter.endDate} onChange={(e) => setDateFilter({ ...dateFilter, endDate: e.target.value })} className="px-2 py-1 border border-gray-300 rounded text-sm" />
+                    </div>
+                    <button onClick={() => setDateFilter({ startDate: '', endDate: '' })} className="px-3 py-1 text-sm bg-gray-100 text-gray-700 rounded hover:bg-gray-200">Сбросить</button>
                   </div>
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Описание</label>
-                  <textarea
-                    value={form.description}
-                    onChange={(e) => setForm({ ...form, description: e.target.value })}
-                    rows={3}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    placeholder="Краткое описание товара"
-                  />
+                {pointStats.period?.startDate && (
+                  <p className="text-xs text-gray-500 mb-3">Период: {new Date(pointStats.period.startDate).toLocaleDateString('ru-RU')} — {pointStats.period.endDate ? new Date(pointStats.period.endDate).toLocaleDateString('ru-RU') : 'сейчас'}</p>
+                )}
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  <div className="p-3 bg-gray-50 rounded-lg">
+                    <p className="text-xs text-gray-600">Всего сканирований</p>
+                    <p className="text-2xl font-bold text-gray-900">{pointStats.totalScans}</p>
+                  </div>
+                  <div className="p-3 bg-gray-50 rounded-lg">
+                    <p className="text-xs text-gray-600">Сегодня</p>
+                    <p className="text-2xl font-bold text-green-600">{pointStats.todayScans}</p>
+                  </div>
+                  <div className="p-3 bg-gray-50 rounded-lg">
+                    <p className="text-xs text-gray-600">Всего слотов</p>
+                    <p className="text-2xl font-bold text-gray-900">{pointStats.totalSlots}</p>
+                  </div>
+                  <div className="p-3 bg-gray-50 rounded-lg">
+                    <p className="text-xs text-gray-600">Занято</p>
+                    <p className="text-2xl font-bold text-blue-600">{pointStats.occupiedSlots}</p>
+                  </div>
                 </div>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="bg-blue-600 text-white px-5 py-2 rounded-lg font-medium hover:bg-blue-700 disabled:opacity-50"
-                >
-                  {submitting ? 'Добавляем...' : 'Добавить товар'}
-                </button>
+              </div>
+            )}
+
+            {/* Создание слота */}
+            <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
+              <h3 className="text-base font-semibold text-gray-900 mb-3">➕ Добавить слот</h3>
+              {slotError && <div className="mb-3 p-2 bg-red-50 border border-red-200 rounded text-red-700 text-sm">{slotError}</div>}
+              <form onSubmit={handleCreateSlot} className="flex gap-3 items-end flex-wrap">
+                <div className="flex-1 min-w-[200px]">
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Номер слота *</label>
+                  <input type="text" value={newSlotForm.number} onChange={(e) => setNewSlotForm({ ...newSlotForm, number: e.target.value })} required className="w-full px-3 py-1.5 border border-gray-300 rounded text-sm" placeholder="Например: C1" />
+                </div>
+                <div className="w-32">
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Зона</label>
+                  <select value={newSlotForm.zone} onChange={(e) => setNewSlotForm({ ...newSlotForm, zone: e.target.value })} className="w-full px-3 py-1.5 border border-gray-300 rounded text-sm">
+                    <option value="STANDARD">Standard</option>
+                    <option value="PREMIUM">Premium</option>
+                    <option value="ENTRANCE">Entrance</option>
+                  </select>
+                </div>
+                <button type="submit" disabled={creatingSlot} className="bg-blue-600 text-white px-4 py-1.5 rounded text-sm font-medium hover:bg-blue-700 disabled:opacity-50">{creatingSlot ? '...' : 'Создать'}</button>
               </form>
             </div>
 
-            <div className="bg-white rounded-xl shadow-sm p-6">
-              <h3 className="text-lg font-semibold text-gray-900 mb-4">Мои товары ({products.length})</h3>
-              {products.length === 0 ? (
-                <p className="text-gray-500 text-sm">Пока нет товаров — добавь первый выше.</p>
+            {/* Таблица слотов */}
+            <div className="bg-white rounded-xl shadow-sm p-5">
+              <h3 className="text-base font-semibold text-gray-900 mb-3">📍 Все слоты ({point?.slots.length || 0})</h3>
+              {point?.slots.length === 0 ? (
+                <p className="text-gray-500 text-sm">Пока нет слотов</p>
               ) : (
-                <div className="space-y-3">
-                  {products.map((p) => (
-                    <div key={p.id} className="p-4 border border-gray-200 rounded-lg">
-                      <div className="flex justify-between items-start mb-3">
-                        <div>
-                          <p className="font-medium text-gray-900">{p.name}</p>
-                          <p className="text-xs text-gray-500">Промокод: {p.promoCode}</p>
-                          {p.wbUrl && <p className="text-xs text-purple-600">WB: {p.wbUrl}</p>}
-                          {p.ozonUrl && <p className="text-xs text-blue-600">Ozon: {p.ozonUrl}</p>}
+                <div className="space-y-2">
+                  {point.slots.map((slot) => {
+                    const isExpanded = expandedSlotId === slot.id;
+                    const scanStats = slotScanStats[slot.id];
+                    const slotPublicUrl = `${APP_URL}/s/${slot.id}`;
+                    const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(slotPublicUrl)}`;
+                    const tok = localStorage.getItem('accessToken');
+                    return (
+                      <div key={slot.id} className="border border-gray-200 rounded-lg overflow-hidden">
+                        {/* Строка слота (всегда видна) */}
+                        <div
+                          onClick={() => tok && toggleSlot(slot.id, tok)}
+                          className="flex items-center justify-between p-3 cursor-pointer hover:bg-gray-50 transition"
+                        >
+                          <div className="flex items-center gap-3 flex-1 min-w-0">
+                            <span className="text-gray-400 text-sm">{isExpanded ? '▼' : '▶'}</span>
+                            <span className="font-bold text-gray-900">Слот {slot.number}</span>
+                            {getZoneBadge(slot.zone)}
+                            {getStatusBadge(slot.status)}
+                            {slot.currentBooking && (
+                              <span className="text-xs text-gray-500 truncate">
+                                · {slot.currentBooking.product.name}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 flex-shrink-0">
+                            {scanStats && (
+                              <span className="text-xs text-gray-500">
+                                📊 {scanStats.totalScans} скан.
+                              </span>
+                            )}
+                            <button
+                              onClick={(e) => { e.stopPropagation(); downloadSlotQR(slot.id, slot.number); }}
+                              className="text-xs bg-indigo-600 text-white px-2 py-1 rounded hover:bg-indigo-700"
+                            >
+                              ⬇️ QR
+                            </button>
+                          </div>
                         </div>
-                        <span className={`text-xs px-2 py-1 rounded-full ${
-                          p.status === 'ACTIVE' ? 'bg-green-100 text-green-700' :
-                          p.status === 'DRAFT' ? 'bg-gray-100 text-gray-700' : 'bg-yellow-100 text-yellow-700'
-                        }`}>{p.status}</span>
+
+                        {/* Раскрывающаяся панель */}
+                        {isExpanded && (
+                          <div className="border-t border-gray-200 p-4 bg-gray-50">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                              {/* Левая колонка: инфо о слоте */}
+                              <div>
+                                <h4 className="text-sm font-semibold text-gray-700 mb-2">Информация о слоте</h4>
+                                <div className="text-sm space-y-1">
+                                  <p><span className="text-gray-500">Адрес:</span> {point?.tcName}, {point?.address}</p>
+                                  <p><span className="text-gray-500">Зона:</span> {slot.zone}</p>
+                                  <p><span className="text-gray-500">Статус:</span> {slot.status}</p>
+                                  <p className="font-mono text-xs text-gray-400 break-all">{slotPublicUrl}</p>
+                                </div>
+
+                                {slot.currentBooking ? (
+                                  <div className="mt-3 pt-3 border-t border-gray-200">
+                                    <h4 className="text-sm font-semibold text-gray-700 mb-2">📦 Текущий арендатор</h4>
+                                    <div className="text-sm space-y-1">
+                                      <p><span className="text-gray-500">Арендатор:</span> {slot.currentBooking.seller.user.email}</p>
+                                      <p><span className="text-gray-500">Товар:</span> {slot.currentBooking.product.name}</p>
+                                      <p><span className="text-gray-500">Промокод:</span> {slot.currentBooking.product.promoCode}</p>
+                                      <p><span className="text-gray-500">Период:</span> {new Date(slot.currentBooking.startDate).toLocaleDateString('ru-RU')} — {new Date(slot.currentBooking.endDate).toLocaleDateString('ru-RU')}</p>
+                                      <p><span className="text-gray-500">Сумма:</span> {slot.currentBooking.totalAmount} ₽</p>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="mt-3 pt-3 border-t border-gray-200">
+                                    <p className="text-sm text-gray-500">Свободен — готов к бронированию</p>
+                                  </div>
+                                )}
+
+                                {/* QR-код */}
+                                <div className="mt-3 pt-3 border-t border-gray-200 flex items-center gap-3">
+                                  <img src={qrImgUrl} alt={`QR ${slot.number}`} className="w-20 h-20 border border-gray-200 rounded bg-white" />
+                                  <div className="text-xs text-gray-500">
+                                    <p className="font-medium text-gray-700">QR-код слота</p>
+                                    <p>Постоянный — не меняется при смене арендатора</p>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Правая колонка: статистика сканирований */}
+                              <div>
+                                <h4 className="text-sm font-semibold text-gray-700 mb-2">📊 Сканирования этого слота</h4>
+                                {!scanStats ? (
+                                  <p className="text-sm text-gray-500">Загрузка...</p>
+                                ) : scanStats.totalScans === 0 ? (
+                                  <p className="text-sm text-gray-500">Пока нет сканирований</p>
+                                ) : (
+                                  <>
+                                    <div className="grid grid-cols-2 gap-2 mb-3">
+                                      <div className="p-2 bg-white rounded border border-gray-200">
+                                        <p className="text-xs text-gray-600">Всего</p>
+                                        <p className="text-xl font-bold text-gray-900">{scanStats.totalScans}</p>
+                                      </div>
+                                      <div className="p-2 bg-white rounded border border-gray-200">
+                                        <p className="text-xs text-gray-600">Сегодня</p>
+                                        <p className="text-xl font-bold text-green-600">{scanStats.todayScans}</p>
+                                      </div>
+                                    </div>
+
+                                    {/* По дням */}
+                                    {scanStats.scansByDay && scanStats.scansByDay.length > 0 && (
+                                      <div className="mb-3">
+                                        <p className="text-xs font-medium text-gray-600 mb-1">По дням:</p>
+                                        <div className="max-h-32 overflow-y-auto space-y-1">
+                                          {scanStats.scansByDay.map((item: any) => (
+                                            <div key={item.day} className="flex justify-between text-xs bg-white px-2 py-1 rounded border border-gray-100">
+                                              <span>{new Date(item.day).toLocaleDateString('ru-RU')}</span>
+                                              <span className="font-medium">{item.count}</span>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )}
+
+                                    {/* Последние сканирования */}
+                                    {scanStats.scans && scanStats.scans.length > 0 && (
+                                      <div>
+                                        <p className="text-xs font-medium text-gray-600 mb-1">Последние:</p>
+                                        <div className="max-h-40 overflow-y-auto space-y-1">
+                                          {scanStats.scans.slice(0, 10).map((scan: any) => (
+                                            <div key={scan.id} className="flex justify-between items-center text-xs bg-white px-2 py-1 rounded border border-gray-100">
+                                              <div>
+                                                <p className="font-medium text-gray-900">{scan.product?.name || '—'}</p>
+                                                <p className="text-gray-400">Промокод: {scan.product?.promoCode || '—'}</p>
+                                              </div>
+                                              <p className="text-gray-500">{formatDateTime(scan.scannedAt)}</p>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => openEditModal(p)}
-                          className="text-sm bg-gray-100 text-gray-700 px-3 py-1.5 rounded-lg hover:bg-gray-200"
-                        >
-                          ✏️ Редактировать
-                        </button>
-                        <button
-                          onClick={() => openBookingModal(p)}
-                          className="text-sm bg-green-600 text-white px-3 py-1.5 rounded-lg hover:bg-green-700"
-                        >
-                          Забронировать слот
-                        </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        {/* ===== СЕЛЛЕР ===== */}
+        {user.role === 'SELLER' && (
+          <>
+            {sellerStats && (
+              <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
+                <div className="flex flex-wrap items-end justify-between gap-4 mb-4">
+                  <h3 className="text-lg font-semibold text-gray-900">📊 Моя статистика</h3>
+                  <div className="flex items-end gap-2 flex-wrap">
+                    <div>
+                      <label className="block text-xs text-gray-600 mb-1">С даты</label>
+                      <input type="date" value={dateFilter.startDate} onChange={(e) => setDateFilter({ ...dateFilter, startDate: e.target.value })} className="px-2 py-1 border border-gray-300 rounded text-sm" />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-gray-600 mb-1">По дату</label>
+                      <input type="date" value={dateFilter.endDate} onChange={(e) => setDateFilter({ ...dateFilter, endDate: e.target.value })} className="px-2 py-1 border border-gray-300 rounded text-sm" />
+                    </div>
+                    <button onClick={() => setDateFilter({ startDate: '', endDate: '' })} className="px-3 py-1 text-sm bg-gray-100 text-gray-700 rounded hover:bg-gray-200">Сбросить</button>
+                  </div>
+                </div>
+                {sellerStats.period?.startDate && (
+                  <p className="text-xs text-gray-500 mb-3">Период: {new Date(sellerStats.period.startDate).toLocaleDateString('ru-RU')} — {sellerStats.period.endDate ? new Date(sellerStats.period.endDate).toLocaleDateString('ru-RU') : 'сейчас'}</p>
+                )}
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  <div className="p-3 bg-gray-50 rounded-lg">
+                    <p className="text-xs text-gray-600">Всего сканирований</p>
+                    <p className="text-2xl font-bold text-gray-900">{sellerStats.totalScans}</p>
+                  </div>
+                  <div className="p-3 bg-gray-50 rounded-lg">
+                    <p className="text-xs text-gray-600">Сегодня</p>
+                    <p className="text-2xl font-bold text-green-600">{sellerStats.todayScans}</p>
+                  </div>
+                  <div className="p-3 bg-gray-50 rounded-lg">
+                    <p className="text-xs text-gray-600">Бронирований</p>
+                    <p className="text-2xl font-bold text-gray-900">{sellerStats.totalBookings}</p>
+                  </div>
+                  <div className="p-3 bg-gray-50 rounded-lg">
+                    <p className="text-xs text-gray-600">Активных</p>
+                    <p className="text-2xl font-bold text-blue-600">{sellerStats.activeBookings}</p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Сканирования по товарам */}
+            {sellerStats?.scansByProduct && sellerStats.scansByProduct.length > 0 && (
+              <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
+                <h3 className="text-base font-semibold text-gray-900 mb-3">📦 Сканирования по товарам</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {sellerStats.scansByProduct.map((item: any) => (
+                    <div key={item.id} className="flex justify-between items-center p-3 bg-gray-50 rounded-lg">
+                      <div>
+                        <p className="font-medium text-gray-900 text-sm">{item.name}</p>
+                        <p className="text-xs text-gray-500">Промокод: {item.scans[0]?.product?.promoCode || '—'}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-xl font-bold text-gray-900">{item.count}</p>
+                        <p className="text-xs text-gray-500">скан.</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Последние сканирования */}
+            {sellerStats?.recentScans && sellerStats.recentScans.length > 0 && (
+              <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
+                <h3 className="text-base font-semibold text-gray-900 mb-3">🕐 Последние сканирования</h3>
+                <div className="space-y-1 max-h-64 overflow-y-auto">
+                  {sellerStats.recentScans.map((scan: any) => (
+                    <div key={scan.id} className="flex justify-between items-center p-2 border-b border-gray-100 last:border-0">
+                      <div>
+                        <p className="font-medium text-gray-900 text-sm">{scan.product?.name || 'Товар удалён'}</p>
+                        <p className="text-xs text-gray-500">Слот {scan.slot?.number || '?'} · Промокод: {scan.product?.promoCode || '—'}</p>
+                      </div>
+                      <p className="text-xs text-gray-500">{formatDateTime(scan.scannedAt)}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Форма добавления товара */}
+            <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
+              <h3 className="text-base font-semibold text-gray-900 mb-3">➕ Добавить товар</h3>
+              {formError && <div className="mb-3 p-2 bg-red-50 border border-red-200 rounded text-red-700 text-sm">{formError}</div>}
+              <form onSubmit={handleCreateProduct} className="space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Название *</label>
+                    <input type="text" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required className="w-full px-3 py-1.5 border border-gray-300 rounded text-sm" placeholder="Например: Кухонный нож" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Промокод *</label>
+                    <input type="text" value={form.promoCode} onChange={(e) => setForm({ ...form, promoCode: e.target.value })} required className="w-full px-3 py-1.5 border border-gray-300 rounded text-sm" placeholder="Например: KNIFE15" />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Описание</label>
+                  <textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} rows={2} className="w-full px-3 py-1.5 border border-gray-300 rounded text-sm" placeholder="Краткое описание" />
+                </div>
+                <button type="submit" disabled={submitting} className="bg-blue-600 text-white px-4 py-1.5 rounded text-sm font-medium hover:bg-blue-700 disabled:opacity-50">{submitting ? '...' : 'Добавить'}</button>
+              </form>
+            </div>
+
+            {/* Список товаров */}
+            <div className="bg-white rounded-xl shadow-sm p-5">
+              <h3 className="text-base font-semibold text-gray-900 mb-3">📦 Мои товары ({products.length})</h3>
+              {products.length === 0 ? (
+                <p className="text-gray-500 text-sm">Пока нет товаров</p>
+              ) : (
+                <div className="space-y-2">
+                  {products.map((p) => (
+                    <div key={p.id} className="flex justify-between items-center p-3 border border-gray-200 rounded-lg">
+                      <div className="flex-1 min-w-0">
+                        <p className="font-medium text-gray-900 text-sm">{p.name}</p>
+                        <p className="text-xs text-gray-500">Промокод: {p.promoCode}</p>
+                        {p.wbUrl && <p className="text-xs text-purple-600 truncate">WB: {p.wbUrl}</p>}
+                        {p.ozonUrl && <p className="text-xs text-blue-600 truncate">Ozon: {p.ozonUrl}</p>}
+                      </div>
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        <span className={`text-xs px-2 py-0.5 rounded-full ${p.status === 'ACTIVE' ? 'bg-green-100 text-green-700' : p.status === 'DRAFT' ? 'bg-gray-100 text-gray-700' : 'bg-yellow-100 text-yellow-700'}`}>{p.status}</span>
+                        <button onClick={() => openEditModal(p)} className="text-xs bg-gray-100 text-gray-700 px-2 py-1 rounded hover:bg-gray-200">✏️</button>
+                        <button onClick={() => openBookingModal(p)} className="text-xs bg-green-600 text-white px-2 py-1 rounded hover:bg-green-700">Забронировать</button>
                       </div>
                     </div>
                   ))}
@@ -481,217 +673,43 @@ export default function DashboardPage() {
             </div>
           </>
         )}
-
-        {user.role === 'FRANCHISEE' && (
-          <>
-            {point ? (
-              <>
-                <div className="bg-white rounded-xl shadow-sm p-6 mb-6">
-                  <h3 className="text-lg font-semibold text-gray-900 mb-2">📍 Моя точка</h3>
-                  <p className="text-gray-700">{point.tcName}</p>
-                  <p className="text-sm text-gray-600">{point.address}</p>
-                  <p className="text-xs text-gray-500 mt-2">
-                    Слотов: {point.slots.length} · Свободно: {point.slots.filter(s => s.status === 'FREE').length} · Занято: {point.slots.filter(s => s.status !== 'FREE').length}
-                  </p>
-                </div>
-
-                <div className="bg-white rounded-xl shadow-sm p-6 mb-6">
-                  <h3 className="text-lg font-semibold text-gray-900 mb-4">Добавить новый слот</h3>
-                  {slotError && (
-                    <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">{slotError}</div>
-                  )}
-                  <form onSubmit={handleCreateSlot} className="flex gap-3 items-end">
-                    <div className="flex-1">
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Номер слота *</label>
-                      <input
-                        type="text"
-                        value={newSlotForm.number}
-                        onChange={(e) => setNewSlotForm({ ...newSlotForm, number: e.target.value })}
-                        required
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        placeholder="Например: C1"
-                      />
-                    </div>
-                    <div className="w-40">
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Зона</label>
-                      <select
-                        value={newSlotForm.zone}
-                        onChange={(e) => setNewSlotForm({ ...newSlotForm, zone: e.target.value })}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      >
-                        <option value="STANDARD">Standard</option>
-                        <option value="PREMIUM">Premium</option>
-                        <option value="ENTRANCE">Entrance</option>
-                      </select>
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={creatingSlot}
-                      className="bg-blue-600 text-white px-5 py-2 rounded-lg font-medium hover:bg-blue-700 disabled:opacity-50"
-                    >
-                      {creatingSlot ? 'Создаём...' : 'Создать слот'}
-                    </button>
-                  </form>
-                </div>
-
-                <div className="bg-white rounded-xl shadow-sm p-6">
-                  <h3 className="text-lg font-semibold text-gray-900 mb-4">Все слоты ({point.slots.length})</h3>
-                  {point.slots.length === 0 ? (
-                    <p className="text-gray-500 text-sm">Пока нет слотов — создай первый выше.</p>
-                  ) : (
-                    <div className="space-y-3">
-                      {point.slots.map((slot) => {
-                        const slotPublicUrl = `${APP_URL}/s/${slot.id}`;
-                        const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(slotPublicUrl)}`;
-                        return (
-                          <div key={slot.id} className="p-4 border border-gray-200 rounded-lg">
-                            <div className="flex justify-between items-start mb-2">
-                              <div className="flex items-center gap-3">
-                                <span className="text-lg font-bold text-gray-900">Слот {slot.number}</span>
-                                {getZoneBadge(slot.zone)}
-                                {getStatusBadge(slot.status)}
-                              </div>
-                              <button
-                                onClick={() => downloadSlotQR(slot.id, slot.number)}
-                                className="text-sm bg-indigo-600 text-white px-3 py-1.5 rounded-lg hover:bg-indigo-700 flex items-center gap-1"
-                              >
-                                ⬇️ Скачать QR
-                              </button>
-                            </div>
-                            {slot.currentBooking ? (
-                              <div className="mt-2 pt-2 border-t border-gray-100 text-sm">
-                                <p className="text-gray-700">
-                                  <span className="font-medium">Арендатор:</span> {slot.currentBooking.seller.user.email}
-                                </p>
-                                <p className="text-gray-700">
-                                  <span className="font-medium">Товар:</span> {slot.currentBooking.product.name}
-                                  {slot.currentBooking.product.promoCode && (
-                                    <span className="ml-2 text-gray-500">· Промокод: {slot.currentBooking.product.promoCode}</span>
-                                  )}
-                                </p>
-                                <p className="text-gray-700">
-                                  <span className="font-medium">Период:</span> {new Date(slot.currentBooking.startDate).toLocaleDateString('ru-RU')} — {new Date(slot.currentBooking.endDate).toLocaleDateString('ru-RU')}
-                                </p>
-                                <p className="text-gray-700">
-                                  <span className="font-medium">Сумма:</span> {slot.currentBooking.totalAmount} ₽
-                                </p>
-                              </div>
-                            ) : (
-                              <p className="mt-2 text-sm text-gray-500">Свободен — готов к бронированию</p>
-                            )}
-                            <div className="mt-3 pt-3 border-t border-gray-100 flex items-center gap-3">
-                              <img src={qrImgUrl} alt={`QR слота ${slot.number}`} className="w-16 h-16 border border-gray-200 rounded" />
-                              <div className="text-xs text-gray-500">
-                                <p className="font-medium text-gray-700">QR-код слота</p>
-                                <p>Постоянный — не меняется при смене арендатора</p>
-                                <p className="mt-1 font-mono text-gray-400 break-all">{slotPublicUrl}</p>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              </>
-            ) : (
-              <div className="bg-white rounded-xl shadow-sm p-6">
-                <h3 className="text-lg font-semibold text-gray-900 mb-2">У вас ещё нет точки</h3>
-                <p className="text-sm text-gray-600">Администратор создаст для вас точку и назначит слоты.</p>
-              </div>
-            )}
-          </>
-        )}
       </div>
 
-      {/* Модалка редактирования товара */}
+      {/* Модалка редактирования */}
       {editModal && editingProduct && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl shadow-xl max-w-lg w-full max-h-[90vh] overflow-y-auto">
-            <div className="p-6">
+            <div className="p-5">
               <div className="flex justify-between items-start mb-4">
-                <div>
-                  <h3 className="text-lg font-semibold text-gray-900">Редактировать товар</h3>
-                  <p className="text-sm text-gray-600 mt-1">{editingProduct.name}</p>
-                </div>
+                <h3 className="text-lg font-semibold text-gray-900">Редактировать товар</h3>
                 <button onClick={() => setEditModal(false)} className="text-gray-400 hover:text-gray-600 text-2xl">×</button>
               </div>
-
-              {editError && <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">{editError}</div>}
-              {editSuccess && <div className="mb-4 p-3 bg-green-50 border border-green-200 rounded-lg text-green-700 text-sm">{editSuccess}</div>}
-
-              <form onSubmit={handleUpdateProduct} className="space-y-4">
+              {editError && <div className="mb-3 p-2 bg-red-50 border border-red-200 rounded text-red-700 text-sm">{editError}</div>}
+              {editSuccess && <div className="mb-3 p-2 bg-green-50 border border-green-200 rounded text-green-700 text-sm">{editSuccess}</div>}
+              <form onSubmit={handleUpdateProduct} className="space-y-3">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Название *</label>
-                  <input
-                    type="text"
-                    value={editForm.name}
-                    onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                    required
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Название *</label>
+                  <input type="text" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} required className="w-full px-3 py-1.5 border border-gray-300 rounded text-sm" />
                 </div>
-
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Промокод *</label>
-                  <input
-                    type="text"
-                    value={editForm.promoCode}
-                    onChange={(e) => setEditForm({ ...editForm, promoCode: e.target.value })}
-                    required
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Промокод *</label>
+                  <input type="text" value={editForm.promoCode} onChange={(e) => setEditForm({ ...editForm, promoCode: e.target.value })} required className="w-full px-3 py-1.5 border border-gray-300 rounded text-sm" />
                 </div>
-
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Описание</label>
-                  <textarea
-                    value={editForm.description}
-                    onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
-                    rows={3}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Описание</label>
+                  <textarea value={editForm.description} onChange={(e) => setEditForm({ ...editForm, description: e.target.value })} rows={2} className="w-full px-3 py-1.5 border border-gray-300 rounded text-sm" />
                 </div>
-
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Ссылка на Wildberries</label>
-                  <input
-                    type="url"
-                    value={editForm.wbUrl}
-                    onChange={(e) => setEditForm({ ...editForm, wbUrl: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    placeholder="https://www.wildberries.ru/catalog/..."
-                  />
-                  <p className="text-xs text-gray-500 mt-1">Ссылка на карточку товара на WB</p>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Ссылка WB</label>
+                  <input type="url" value={editForm.wbUrl} onChange={(e) => setEditForm({ ...editForm, wbUrl: e.target.value })} className="w-full px-3 py-1.5 border border-gray-300 rounded text-sm" placeholder="https://www.wildberries.ru/..." />
                 </div>
-
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Ссылка на Ozon</label>
-                  <input
-                    type="url"
-                    value={editForm.ozonUrl}
-                    onChange={(e) => setEditForm({ ...editForm, ozonUrl: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    placeholder="https://www.ozon.ru/product/..."
-                  />
-                  <p className="text-xs text-gray-500 mt-1">Ссылка на карточку товара на Ozon</p>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Ссылка Ozon</label>
+                  <input type="url" value={editForm.ozonUrl} onChange={(e) => setEditForm({ ...editForm, ozonUrl: e.target.value })} className="w-full px-3 py-1.5 border border-gray-300 rounded text-sm" placeholder="https://www.ozon.ru/..." />
                 </div>
-
-                <div className="flex gap-3 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditModal(false)}
-                    className="flex-1 bg-gray-100 text-gray-700 py-2 rounded-lg font-medium hover:bg-gray-200"
-                  >
-                    Отмена
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={editSaving}
-                    className="flex-1 bg-blue-600 text-white py-2 rounded-lg font-medium hover:bg-blue-700 disabled:opacity-50"
-                  >
-                    {editSaving ? 'Сохраняем...' : 'Сохранить'}
-                  </button>
+                <div className="flex gap-2 pt-2">
+                  <button type="button" onClick={() => setEditModal(false)} className="flex-1 bg-gray-100 text-gray-700 py-1.5 rounded text-sm font-medium hover:bg-gray-200">Отмена</button>
+                  <button type="submit" disabled={editSaving} className="flex-1 bg-blue-600 text-white py-1.5 rounded text-sm font-medium hover:bg-blue-700 disabled:opacity-50">{editSaving ? '...' : 'Сохранить'}</button>
                 </div>
               </form>
             </div>
@@ -703,56 +721,48 @@ export default function DashboardPage() {
       {bookingModal && selectedProduct && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
-            <div className="p-6">
+            <div className="p-5">
               <div className="flex justify-between items-start mb-4">
                 <div>
                   <h3 className="text-lg font-semibold text-gray-900">Бронирование слота</h3>
-                  <p className="text-sm text-gray-600 mt-1">Товар: <span className="font-medium">{selectedProduct.name}</span></p>
+                  <p className="text-sm text-gray-600">Товар: <span className="font-medium">{selectedProduct.name}</span></p>
                 </div>
                 <button onClick={() => setBookingModal(false)} className="text-gray-400 hover:text-gray-600 text-2xl">×</button>
               </div>
-
-              {bookingError && <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">{bookingError}</div>}
-              {bookingSuccess && <div className="mb-4 p-3 bg-green-50 border border-green-200 rounded-lg text-green-700 text-sm">{bookingSuccess}</div>}
-
-              <form onSubmit={handleBooking} className="space-y-4">
+              {bookingError && <div className="mb-3 p-2 bg-red-50 border border-red-200 rounded text-red-700 text-sm">{bookingError}</div>}
+              {bookingSuccess && <div className="mb-3 p-2 bg-green-50 border border-green-200 rounded text-green-700 text-sm">{bookingSuccess}</div>}
+              <form onSubmit={handleBooking} className="space-y-3">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Выберите свободный слот ({slots.length} доступно)</label>
+                  <label className="block text-xs font-medium text-gray-700 mb-2">Свободный слот ({slots.length})</label>
                   {slotsLoading ? <p className="text-sm text-gray-500">Загрузка...</p> :
                    slots.length === 0 ? <p className="text-sm text-red-600">Нет свободных слотов</p> :
                    <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto">
                      {slots.map((s) => (
-                       <label key={s.id} className={`flex flex-col p-3 border rounded-lg cursor-pointer ${selectedSlot === s.id ? 'border-blue-500 bg-blue-50' : 'border-gray-200'}`}>
+                       <label key={s.id} className={`flex flex-col p-2 border rounded cursor-pointer ${selectedSlot === s.id ? 'border-blue-500 bg-blue-50' : 'border-gray-200'}`}>
                          <input type="radio" name="slot" value={s.id} checked={selectedSlot === s.id} onChange={() => setSelectedSlot(s.id)} className="sr-only" />
-                         <span className="font-medium text-gray-900">Слот {s.number}</span>
+                         <span className="font-medium text-sm text-gray-900">Слот {s.number}</span>
                          <span className="text-xs text-gray-500">{s.point.tcName}</span>
-                         <span className="text-xs text-gray-400">{s.point.address}</span>
                          <span className="text-xs mt-1">
-                           <span className={`px-1.5 py-0.5 rounded ${
-                             s.zone === 'PREMIUM' ? 'bg-purple-100 text-purple-700' :
-                             s.zone === 'ENTRANCE' ? 'bg-orange-100 text-orange-700' : 'bg-gray-100 text-gray-700'
-                           }`}>{s.zone}</span>
+                           <span className={`px-1 py-0.5 rounded text-xs ${s.zone === 'PREMIUM' ? 'bg-purple-100 text-purple-700' : s.zone === 'ENTRANCE' ? 'bg-orange-100 text-orange-700' : 'bg-gray-100 text-gray-700'}`}>{s.zone}</span>
                          </span>
                        </label>
                      ))}
                    </div>
                   }
                 </div>
-
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Дата начала *</label>
-                    <input type="date" value={bookingDates.start} onChange={(e) => setBookingDates({ ...bookingDates, start: e.target.value })} required min={new Date().toISOString().split('T')[0]} className="w-full px-3 py-2 border border-gray-300 rounded-lg" />
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Дата начала *</label>
+                    <input type="date" value={bookingDates.start} onChange={(e) => setBookingDates({ ...bookingDates, start: e.target.value })} required min={new Date().toISOString().split('T')[0]} className="w-full px-3 py-1.5 border border-gray-300 rounded text-sm" />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Дата окончания *</label>
-                    <input type="date" value={bookingDates.end} onChange={(e) => setBookingDates({ ...bookingDates, end: e.target.value })} required min={bookingDates.start || new Date().toISOString().split('T')[0]} className="w-full px-3 py-2 border border-gray-300 rounded-lg" />
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Дата окончания *</label>
+                    <input type="date" value={bookingDates.end} onChange={(e) => setBookingDates({ ...bookingDates, end: e.target.value })} required min={bookingDates.start || new Date().toISOString().split('T')[0]} className="w-full px-3 py-1.5 border border-gray-300 rounded text-sm" />
                   </div>
                 </div>
-
-                <div className="flex gap-3 pt-2">
-                  <button type="button" onClick={() => setBookingModal(false)} className="flex-1 bg-gray-100 text-gray-700 py-2 rounded-lg font-medium hover:bg-gray-200">Отмена</button>
-                  <button type="submit" disabled={!selectedSlot || !bookingDates.start || !bookingDates.end} className="flex-1 bg-blue-600 text-white py-2 rounded-lg font-medium hover:bg-blue-700 disabled:opacity-50">Забронировать за 5000₽</button>
+                <div className="flex gap-2 pt-2">
+                  <button type="button" onClick={() => setBookingModal(false)} className="flex-1 bg-gray-100 text-gray-700 py-1.5 rounded text-sm font-medium hover:bg-gray-200">Отмена</button>
+                  <button type="submit" disabled={!selectedSlot || !bookingDates.start || !bookingDates.end} className="flex-1 bg-blue-600 text-white py-1.5 rounded text-sm font-medium hover:bg-blue-700 disabled:opacity-50">Забронировать за 5000₽</button>
                 </div>
               </form>
             </div>
