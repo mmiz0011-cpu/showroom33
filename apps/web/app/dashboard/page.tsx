@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { API_BASE_URL } from '../../lib/api-config';
 
 interface User {
   id: string;
@@ -49,7 +50,6 @@ export default function DashboardPage() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Селлер
   const [products, setProducts] = useState<Product[]>([]);
   const [form, setForm] = useState({ name: '', promoCode: '', description: '' });
   const [submitting, setSubmitting] = useState(false);
@@ -70,7 +70,6 @@ export default function DashboardPage() {
   const [editSuccess, setEditSuccess] = useState('');
   const [sellerStats, setSellerStats] = useState<any>(null);
 
-  // Франчайзи
   const [point, setPoint] = useState<Point | null>(null);
   const [pointStats, setPointStats] = useState<any>(null);
   const [newSlotForm, setNewSlotForm] = useState({ number: '', zone: 'STANDARD' });
@@ -83,21 +82,21 @@ export default function DashboardPage() {
   const APP_URL = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
 
   async function loadProducts(tok: string) {
-    const res = await fetch('http://localhost:4000/sellers/products', { headers: { Authorization: `Bearer ${tok}` } });
+    const res = await fetch(`${API_BASE_URL}/sellers/products`, { headers: { Authorization: `Bearer ${tok}` } });
     if (res.ok) setProducts(await res.json());
   }
 
   async function loadFreeSlots(tok: string) {
     setSlotsLoading(true);
     try {
-      const res = await fetch('http://localhost:4000/sellers/available-slots', { headers: { Authorization: `Bearer ${tok}` } });
+      const res = await fetch(`${API_BASE_URL}/sellers/available-slots`, { headers: { Authorization: `Bearer ${tok}` } });
       if (res.ok) setSlots(await res.json());
     } finally { setSlotsLoading(false); }
   }
 
   async function loadPoint(tok: string) {
     try {
-      const res = await fetch('http://localhost:4000/franchisee/point', { headers: { Authorization: `Bearer ${tok}` } });
+      const res = await fetch(`${API_BASE_URL}/franchisee/point`, { headers: { Authorization: `Bearer ${tok}` } });
       if (res.ok) {
         const data = await res.json();
         setPoint(data);
@@ -110,7 +109,7 @@ export default function DashboardPage() {
     const params = new URLSearchParams();
     if (dateFilter.startDate) params.set('startDate', dateFilter.startDate);
     if (dateFilter.endDate) params.set('endDate', dateFilter.endDate + 'T23:59:59');
-    const res = await fetch(`http://localhost:4000/scans/point/${pointId}?${params}`, {
+    const res = await fetch(`${API_BASE_URL}/scans/point/${pointId}?${params}`, {
       headers: { Authorization: `Bearer ${tok}` },
     });
     if (res.ok) setPointStats(await res.json());
@@ -120,7 +119,7 @@ export default function DashboardPage() {
     const params = new URLSearchParams();
     if (dateFilter.startDate) params.set('startDate', dateFilter.startDate);
     if (dateFilter.endDate) params.set('endDate', dateFilter.endDate + 'T23:59:59');
-    const res = await fetch(`http://localhost:4000/scans/slot/${slotId}?${params}`, {
+    const res = await fetch(`${API_BASE_URL}/scans/slot/${slotId}?${params}`, {
       headers: { Authorization: `Bearer ${tok}` },
     });
     if (res.ok) {
@@ -133,7 +132,7 @@ export default function DashboardPage() {
     const params = new URLSearchParams();
     if (dateFilter.startDate) params.set('startDate', dateFilter.startDate);
     if (dateFilter.endDate) params.set('endDate', dateFilter.endDate + 'T23:59:59');
-    const res = await fetch(`http://localhost:4000/scans/seller?${params}`, {
+    const res = await fetch(`${API_BASE_URL}/scans/seller?${params}`, {
       headers: { Authorization: `Bearer ${tok}` },
     });
     if (res.ok) setSellerStats(await res.json());
@@ -145,7 +144,7 @@ export default function DashboardPage() {
 
     async function load() {
       try {
-        const res = await fetch('http://localhost:4000/users/me', { headers: { Authorization: `Bearer ${tok}` } });
+        const res = await fetch(`${API_BASE_URL}/users/me`, { headers: { Authorization: `Bearer ${tok}` } });
         if (!res.ok) { localStorage.removeItem('accessToken'); router.push('/login'); return; }
         const data = await res.json();
         setUser(data);
@@ -161,7 +160,6 @@ export default function DashboardPage() {
     load();
   }, [router]);
 
-  // Перегрузить статистику при изменении фильтра
   useEffect(() => {
     const tok = localStorage.getItem('accessToken');
     if (!tok || !user) return;
@@ -178,7 +176,7 @@ export default function DashboardPage() {
     const tok = localStorage.getItem('accessToken');
     if (!tok) return;
     try {
-      const res = await fetch('http://localhost:4000/sellers/products', {
+      const res = await fetch(`${API_BASE_URL}/sellers/products`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
         body: JSON.stringify({ name: form.name, promoCode: form.promoCode, description: form.description || undefined }),
@@ -203,7 +201,7 @@ export default function DashboardPage() {
     const tok = localStorage.getItem('accessToken');
     if (!tok) return;
     try {
-      const res = await fetch(`http://localhost:4000/sellers/products/${editingProduct.id}`, {
+      const res = await fetch(`${API_BASE_URL}/sellers/products/${editingProduct.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
         body: JSON.stringify({ name: editForm.name, description: editForm.description || undefined, wbUrl: editForm.wbUrl || undefined, ozonUrl: editForm.ozonUrl || undefined, promoCode: editForm.promoCode }),
@@ -229,7 +227,7 @@ export default function DashboardPage() {
     const tok = localStorage.getItem('accessToken');
     if (!tok) return;
     try {
-      const res = await fetch('http://localhost:4000/sellers/bookings', {
+      const res = await fetch(`${API_BASE_URL}/sellers/bookings`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
         body: JSON.stringify({ slotId: selectedSlot, productId: selectedProduct.id, startDate: new Date(bookingDates.start).toISOString(), endDate: new Date(bookingDates.end).toISOString() }),
@@ -246,7 +244,7 @@ export default function DashboardPage() {
     const tok = localStorage.getItem('accessToken');
     if (!tok || !point) return;
     try {
-      const res = await fetch(`http://localhost:4000/franchisee/points/${point.id}/slots`, {
+      const res = await fetch(`${API_BASE_URL}/franchisee/points/${point.id}/slots`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
         body: JSON.stringify(newSlotForm),
@@ -314,7 +312,6 @@ export default function DashboardPage() {
       </header>
 
       <div className="max-w-6xl mx-auto px-6 py-6">
-        {/* Профиль */}
         <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
           <h2 className="text-lg font-semibold text-gray-900 mb-1">Добро пожаловать, {user.email}</h2>
           <p className="text-sm text-gray-600">Роль: <span className="font-medium">{user.role === 'SELLER' ? 'Селлер' : user.role === 'FRANCHISEE' ? 'Франчайзи' : user.role}</span></p>
@@ -322,10 +319,8 @@ export default function DashboardPage() {
           {user.franchisee && <p className="text-sm text-gray-600">Компания: <span className="font-medium">{user.franchisee.companyName || 'Не указана'}</span>{user.franchisee.city && <span className="ml-2">· {user.franchisee.city}</span>}</p>}
         </div>
 
-        {/* ===== ФРАНЧАЙЗИ ===== */}
         {user.role === 'FRANCHISEE' && (
           <>
-            {/* Общая статистика + фильтр по датам */}
             {pointStats && (
               <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
                 <div className="flex flex-wrap items-end justify-between gap-4 mb-4">
@@ -366,7 +361,6 @@ export default function DashboardPage() {
               </div>
             )}
 
-            {/* Создание слота */}
             <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
               <h3 className="text-base font-semibold text-gray-900 mb-3">➕ Добавить слот</h3>
               {slotError && <div className="mb-3 p-2 bg-red-50 border border-red-200 rounded text-red-700 text-sm">{slotError}</div>}
@@ -387,7 +381,6 @@ export default function DashboardPage() {
               </form>
             </div>
 
-            {/* Таблица слотов */}
             <div className="bg-white rounded-xl shadow-sm p-5">
               <h3 className="text-base font-semibold text-gray-900 mb-3">📍 Все слоты ({point?.slots.length || 0})</h3>
               {point?.slots.length === 0 ? (
@@ -402,42 +395,22 @@ export default function DashboardPage() {
                     const tok = localStorage.getItem('accessToken');
                     return (
                       <div key={slot.id} className="border border-gray-200 rounded-lg overflow-hidden">
-                        {/* Строка слота (всегда видна) */}
-                        <div
-                          onClick={() => tok && toggleSlot(slot.id, tok)}
-                          className="flex items-center justify-between p-3 cursor-pointer hover:bg-gray-50 transition"
-                        >
+                        <div onClick={() => tok && toggleSlot(slot.id, tok)} className="flex items-center justify-between p-3 cursor-pointer hover:bg-gray-50 transition">
                           <div className="flex items-center gap-3 flex-1 min-w-0">
                             <span className="text-gray-400 text-sm">{isExpanded ? '▼' : '▶'}</span>
                             <span className="font-bold text-gray-900">Слот {slot.number}</span>
                             {getZoneBadge(slot.zone)}
                             {getStatusBadge(slot.status)}
-                            {slot.currentBooking && (
-                              <span className="text-xs text-gray-500 truncate">
-                                · {slot.currentBooking.product.name}
-                              </span>
-                            )}
+                            {slot.currentBooking && <span className="text-xs text-gray-500 truncate">· {slot.currentBooking.product.name}</span>}
                           </div>
                           <div className="flex items-center gap-2 flex-shrink-0">
-                            {scanStats && (
-                              <span className="text-xs text-gray-500">
-                                📊 {scanStats.totalScans} скан.
-                              </span>
-                            )}
-                            <button
-                              onClick={(e) => { e.stopPropagation(); downloadSlotQR(slot.id, slot.number); }}
-                              className="text-xs bg-indigo-600 text-white px-2 py-1 rounded hover:bg-indigo-700"
-                            >
-                              ⬇️ QR
-                            </button>
+                            {scanStats && <span className="text-xs text-gray-500">📊 {scanStats.totalScans} скан.</span>}
+                            <button onClick={(e) => { e.stopPropagation(); downloadSlotQR(slot.id, slot.number); }} className="text-xs bg-indigo-600 text-white px-2 py-1 rounded hover:bg-indigo-700">⬇️ QR</button>
                           </div>
                         </div>
-
-                        {/* Раскрывающаяся панель */}
                         {isExpanded && (
                           <div className="border-t border-gray-200 p-4 bg-gray-50">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                              {/* Левая колонка: инфо о слоте */}
                               <div>
                                 <h4 className="text-sm font-semibold text-gray-700 mb-2">Информация о слоте</h4>
                                 <div className="text-sm space-y-1">
@@ -446,7 +419,6 @@ export default function DashboardPage() {
                                   <p><span className="text-gray-500">Статус:</span> {slot.status}</p>
                                   <p className="font-mono text-xs text-gray-400 break-all">{slotPublicUrl}</p>
                                 </div>
-
                                 {slot.currentBooking ? (
                                   <div className="mt-3 pt-3 border-t border-gray-200">
                                     <h4 className="text-sm font-semibold text-gray-700 mb-2">📦 Текущий арендатор</h4>
@@ -459,12 +431,8 @@ export default function DashboardPage() {
                                     </div>
                                   </div>
                                 ) : (
-                                  <div className="mt-3 pt-3 border-t border-gray-200">
-                                    <p className="text-sm text-gray-500">Свободен — готов к бронированию</p>
-                                  </div>
+                                  <div className="mt-3 pt-3 border-t border-gray-200"><p className="text-sm text-gray-500">Свободен — готов к бронированию</p></div>
                                 )}
-
-                                {/* QR-код */}
                                 <div className="mt-3 pt-3 border-t border-gray-200 flex items-center gap-3">
                                   <img src={qrImgUrl} alt={`QR ${slot.number}`} className="w-20 h-20 border border-gray-200 rounded bg-white" />
                                   <div className="text-xs text-gray-500">
@@ -473,61 +441,52 @@ export default function DashboardPage() {
                                   </div>
                                 </div>
                               </div>
-
-                              {/* Правая колонка: статистика сканирований */}
                               <div>
                                 <h4 className="text-sm font-semibold text-gray-700 mb-2">📊 Сканирования этого слота</h4>
-                                {!scanStats ? (
-                                  <p className="text-sm text-gray-500">Загрузка...</p>
-                                ) : scanStats.totalScans === 0 ? (
-                                  <p className="text-sm text-gray-500">Пока нет сканирований</p>
-                                ) : (
-                                  <>
-                                    <div className="grid grid-cols-2 gap-2 mb-3">
-                                      <div className="p-2 bg-white rounded border border-gray-200">
-                                        <p className="text-xs text-gray-600">Всего</p>
-                                        <p className="text-xl font-bold text-gray-900">{scanStats.totalScans}</p>
-                                      </div>
-                                      <div className="p-2 bg-white rounded border border-gray-200">
-                                        <p className="text-xs text-gray-600">Сегодня</p>
-                                        <p className="text-xl font-bold text-green-600">{scanStats.todayScans}</p>
-                                      </div>
-                                    </div>
-
-                                    {/* По дням */}
-                                    {scanStats.scansByDay && scanStats.scansByDay.length > 0 && (
-                                      <div className="mb-3">
-                                        <p className="text-xs font-medium text-gray-600 mb-1">По дням:</p>
-                                        <div className="max-h-32 overflow-y-auto space-y-1">
-                                          {scanStats.scansByDay.map((item: any) => (
-                                            <div key={item.day} className="flex justify-between text-xs bg-white px-2 py-1 rounded border border-gray-100">
-                                              <span>{new Date(item.day).toLocaleDateString('ru-RU')}</span>
-                                              <span className="font-medium">{item.count}</span>
-                                            </div>
-                                          ))}
-                                        </div>
-                                      </div>
-                                    )}
-
-                                    {/* Последние сканирования */}
-                                    {scanStats.scans && scanStats.scans.length > 0 && (
-                                      <div>
-                                        <p className="text-xs font-medium text-gray-600 mb-1">Последние:</p>
-                                        <div className="max-h-40 overflow-y-auto space-y-1">
-                                          {scanStats.scans.slice(0, 10).map((scan: any) => (
-                                            <div key={scan.id} className="flex justify-between items-center text-xs bg-white px-2 py-1 rounded border border-gray-100">
-                                              <div>
-                                                <p className="font-medium text-gray-900">{scan.product?.name || '—'}</p>
-                                                <p className="text-gray-400">Промокод: {scan.product?.promoCode || '—'}</p>
-                                              </div>
-                                              <p className="text-gray-500">{formatDateTime(scan.scannedAt)}</p>
-                                            </div>
-                                          ))}
-                                        </div>
-                                      </div>
-                                    )}
-                                  </>
-                                )}
+                                {!scanStats ? <p className="text-sm text-gray-500">Загрузка...</p> :
+                                 scanStats.totalScans === 0 ? <p className="text-sm text-gray-500">Пока нет сканирований</p> :
+                                 <>
+                                   <div className="grid grid-cols-2 gap-2 mb-3">
+                                     <div className="p-2 bg-white rounded border border-gray-200">
+                                       <p className="text-xs text-gray-600">Всего</p>
+                                       <p className="text-xl font-bold text-gray-900">{scanStats.totalScans}</p>
+                                     </div>
+                                     <div className="p-2 bg-white rounded border border-gray-200">
+                                       <p className="text-xs text-gray-600">Сегодня</p>
+                                       <p className="text-xl font-bold text-green-600">{scanStats.todayScans}</p>
+                                     </div>
+                                   </div>
+                                   {scanStats.scansByDay && scanStats.scansByDay.length > 0 && (
+                                     <div className="mb-3">
+                                       <p className="text-xs font-medium text-gray-600 mb-1">По дням:</p>
+                                       <div className="max-h-32 overflow-y-auto space-y-1">
+                                         {scanStats.scansByDay.map((item: any) => (
+                                           <div key={item.day} className="flex justify-between text-xs bg-white px-2 py-1 rounded border border-gray-100">
+                                             <span>{new Date(item.day).toLocaleDateString('ru-RU')}</span>
+                                             <span className="font-medium">{item.count}</span>
+                                           </div>
+                                         ))}
+                                       </div>
+                                     </div>
+                                   )}
+                                   {scanStats.scans && scanStats.scans.length > 0 && (
+                                     <div>
+                                       <p className="text-xs font-medium text-gray-600 mb-1">Последние:</p>
+                                       <div className="max-h-40 overflow-y-auto space-y-1">
+                                         {scanStats.scans.slice(0, 10).map((scan: any) => (
+                                           <div key={scan.id} className="flex justify-between items-center text-xs bg-white px-2 py-1 rounded border border-gray-100">
+                                             <div>
+                                               <p className="font-medium text-gray-900">{scan.product?.name || '—'}</p>
+                                               <p className="text-gray-400">Промокод: {scan.product?.promoCode || '—'}</p>
+                                             </div>
+                                             <p className="text-gray-500">{formatDateTime(scan.scannedAt)}</p>
+                                           </div>
+                                         ))}
+                                       </div>
+                                     </div>
+                                   )}
+                                 </>
+                                }
                               </div>
                             </div>
                           </div>
@@ -541,7 +500,6 @@ export default function DashboardPage() {
           </>
         )}
 
-        {/* ===== СЕЛЛЕР ===== */}
         {user.role === 'SELLER' && (
           <>
             {sellerStats && (
@@ -583,8 +541,6 @@ export default function DashboardPage() {
                 </div>
               </div>
             )}
-
-            {/* Сканирования по товарам */}
             {sellerStats?.scansByProduct && sellerStats.scansByProduct.length > 0 && (
               <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
                 <h3 className="text-base font-semibold text-gray-900 mb-3">📦 Сканирования по товарам</h3>
@@ -604,8 +560,6 @@ export default function DashboardPage() {
                 </div>
               </div>
             )}
-
-            {/* Последние сканирования */}
             {sellerStats?.recentScans && sellerStats.recentScans.length > 0 && (
               <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
                 <h3 className="text-base font-semibold text-gray-900 mb-3">🕐 Последние сканирования</h3>
@@ -622,8 +576,6 @@ export default function DashboardPage() {
                 </div>
               </div>
             )}
-
-            {/* Форма добавления товара */}
             <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
               <h3 className="text-base font-semibold text-gray-900 mb-3">➕ Добавить товар</h3>
               {formError && <div className="mb-3 p-2 bg-red-50 border border-red-200 rounded text-red-700 text-sm">{formError}</div>}
@@ -645,8 +597,6 @@ export default function DashboardPage() {
                 <button type="submit" disabled={submitting} className="bg-blue-600 text-white px-4 py-1.5 rounded text-sm font-medium hover:bg-blue-700 disabled:opacity-50">{submitting ? '...' : 'Добавить'}</button>
               </form>
             </div>
-
-            {/* Список товаров */}
             <div className="bg-white rounded-xl shadow-sm p-5">
               <h3 className="text-base font-semibold text-gray-900 mb-3">📦 Мои товары ({products.length})</h3>
               {products.length === 0 ? (
@@ -675,7 +625,6 @@ export default function DashboardPage() {
         )}
       </div>
 
-      {/* Модалка редактирования */}
       {editModal && editingProduct && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl shadow-xl max-w-lg w-full max-h-[90vh] overflow-y-auto">
@@ -717,7 +666,6 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Модалка бронирования */}
       {bookingModal && selectedProduct && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">

@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
+import { API_BASE_URL } from '../../../lib/api-config';
 
 interface Slot {
   id: string;
@@ -41,7 +42,7 @@ export default function PublicSlotPage() {
   useEffect(() => {
     async function load() {
       try {
-        const res = await fetch(`http://localhost:4000/slots/${params.id}/public`);
+        const res = await fetch(`${API_BASE_URL}/slots/${params.id}/public`);
         if (!res.ok) {
           setError('Слот не найден');
           setLoading(false);
@@ -50,11 +51,10 @@ export default function PublicSlotPage() {
         const data = await res.json();
         setSlot(data);
 
-        // Записываем сканирование ОДИН раз (защита от Strict Mode)
         if (!scanRecorded.current) {
           scanRecorded.current = true;
           try {
-            await fetch('http://localhost:4000/scans', {
+            await fetch(`${API_BASE_URL}/scans`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -86,11 +86,7 @@ export default function PublicSlotPage() {
   }
 
   if (loading) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-gray-50">
-        <p className="text-gray-600">Загрузка...</p>
-      </main>
-    );
+    return <main className="flex min-h-screen items-center justify-center bg-gray-50"><p className="text-gray-600">Загрузка...</p></main>;
   }
 
   if (error || !slot) {
@@ -125,27 +121,18 @@ export default function PublicSlotPage() {
 
             {booking.product.photos && booking.product.photos.length > 0 && (
               <div className="mb-6">
-                <img
-                  src={booking.product.photos[0]}
-                  alt={booking.product.name}
-                  className="w-full h-64 object-cover rounded-lg"
-                />
+                <img src={booking.product.photos[0]} alt={booking.product.name} className="w-full h-64 object-cover rounded-lg" />
               </div>
             )}
 
-            {booking.product.description && (
-              <p className="text-gray-700 mb-6">{booking.product.description}</p>
-            )}
+            {booking.product.description && <p className="text-gray-700 mb-6">{booking.product.description}</p>}
 
             {booking.product.promoCode && (
               <div className="mb-6 p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
                 <p className="text-sm text-gray-700 mb-2">🎁 Промокод:</p>
                 <div className="flex items-center gap-3">
                   <code className="text-xl font-bold text-gray-900">{booking.product.promoCode}</code>
-                  <button
-                    onClick={copyPromoCode}
-                    className="text-sm bg-yellow-200 text-yellow-800 px-3 py-1 rounded hover:bg-yellow-300"
-                  >
+                  <button onClick={copyPromoCode} className="text-sm bg-yellow-200 text-yellow-800 px-3 py-1 rounded hover:bg-yellow-300">
                     {copied ? '✓ Скопировано' : 'Скопировать'}
                   </button>
                 </div>
@@ -154,22 +141,12 @@ export default function PublicSlotPage() {
 
             <div className="space-y-3 mb-6">
               {booking.product.wbUrl && (
-                <a
-                  href={booking.product.wbUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block w-full bg-purple-600 text-white text-center py-3 rounded-lg font-medium hover:bg-purple-700"
-                >
+                <a href={booking.product.wbUrl} target="_blank" rel="noopener noreferrer" className="block w-full bg-purple-600 text-white text-center py-3 rounded-lg font-medium hover:bg-purple-700">
                   🛒 Купить на Wildberries
                 </a>
               )}
               {booking.product.ozonUrl && (
-                <a
-                  href={booking.product.ozonUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block w-full bg-blue-600 text-white text-center py-3 rounded-lg font-medium hover:bg-blue-700"
-                >
+                <a href={booking.product.ozonUrl} target="_blank" rel="noopener noreferrer" className="block w-full bg-blue-600 text-white text-center py-3 rounded-lg font-medium hover:bg-blue-700">
                   🛒 Купить на Ozon
                 </a>
               )}
@@ -190,9 +167,7 @@ export default function PublicSlotPage() {
         )}
 
         <div className="mt-6 text-center">
-          <p className="text-xs text-gray-500">
-            Powered by <span className="font-medium">Showroom 33</span>
-          </p>
+          <p className="text-xs text-gray-500">Powered by <span className="font-medium">Showroom 33</span></p>
         </div>
       </div>
     </main>
