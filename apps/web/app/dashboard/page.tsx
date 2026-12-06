@@ -172,10 +172,11 @@ export default function DashboardPage() {
   }
 
   useEffect(() => {
-    const tok = localStorage.getItem('accessToken');
+    const tok: string | null = localStorage.getItem('accessToken');
     if (!tok) { router.push('/login'); return; }
 
     async function load() {
+      if (!tok) return;
       try {
         const res = await fetch(`${API_BASE_URL}/users/me`, { headers: { Authorization: `Bearer ${tok}` } });
         if (!res.ok) { localStorage.removeItem('accessToken'); router.push('/login'); return; }
