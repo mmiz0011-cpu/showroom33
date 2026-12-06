@@ -1,0 +1,253 @@
+// Prisma Schema для Showroom 33
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SELLER
+  FRANCHISEE
+  ADMIN
+}
+
+enum SlotStatus {
+  FREE
+  RESERVED
+  ACTIVE
+  ARCHIVED
+}
+
+enum ZoneType {
+  STANDARD
+  PREMIUM
+  ENTRANCE
+}
+
+enum BookingStatus {
+  PENDING
+  PAID
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+enum ProductStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  REJECTED
+  SHIPPING
+  DELIVERED
+  PREPARING
+  DISPLAYED
+  RETURNED
+  ARCHIVED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  role         Role
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  seller        Seller?
+  franchisee    Franchisee?
+  refreshTokens RefreshToken[]
+  loginAttempts LoginAttempt[]
+
+  @@map("users")
+}
+
+model Seller {
+  id        String   @id @default(cuid())
+  userId    String   @unique @map("user_id")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  brandName String   @map("brand_name")
+  inn       String?
+  wbShopUrl String?  @map("wb_shop_url")
+  balance   Decimal  @default(0) @db.Decimal(10, 2)
+
+  products  Product[]
+  bookings  Booking[]
+
+  @@map("sellers")
+}
+
+model Franchisee {
+  id          String   @id @default(cuid())
+  userId      String   @unique @map("user_id")
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  city        String
+  companyName String   @map("company_name")
+  royaltyRate Int      @default(500) @map("royalty_rate")
+
+  point       Point?
+
+  @@map("franchisees")
+}
+
+model Point {
+  id           String     @id @default(cuid())
+  franchiseeId String     @unique @map("franchisee_id")
+  franchisee   Franchisee @relation(fields: [franchiseeId], references: [id], onDelete: Cascade)
+  address      String
+  tcName       String     @map("tc_name")
+  isActive     Boolean    @default(true) @map("is_active")
+
+  slots        Slot[]
+
+  @@map("points")
+}
+
+model Slot {
+  id        String     @id @default(cuid())
+  pointId   String     @map("point_id")
+  point     Point      @relation(fields: [pointId], references: [id], onDelete: Cascade)
+  number    String
+  zone      ZoneType   @default(STANDARD)
+  status    SlotStatus @default(FREE)
+  qrCodeUrl String?    @map("qr_code_url")
+
+  currentBookingId String?   @unique @map("current_booking_id")
+  currentBooking   Booking?  @relation("CurrentBooking", fields: [currentBookingId], references: [id])
+
+  bookings Booking[] @relation("SlotHistory")
+  scans    Scan[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([pointId, number])
+  @@map("slots")
+}
+
+model Product {
+  id          String        @id @default(cuid())
+  sellerId    String        @map("seller_id")
+  seller      Seller        @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  photos      String[]
+  wbUrl       String?       @map("wb_url")
+  ozonUrl     String?       @map("ozon_url")
+  promoCode   String        @unique @map("promo_code")
+  status      ProductStatus @default(DRAFT)
+
+  // Трекинг доставки
+  trackingNumber  String?    @map("tracking_number")
+  deliveryService String?    @map("delivery_service")
+  shippedAt       DateTime?  @map("shipped_at")
+  receivedAt      DateTime?  @map("received_at")
+  readyAt         DateTime?  @map("ready_at")
+  displayedAt     DateTime?  @map("displayed_at")
+  returnedAt      DateTime?  @map("returned_at")
+  rejectionReason String?    @map("rejection_reason")
+
+  // Фотоотчёт после выставки
+  displayPhotos String[]  @map("display_photos")
+  displayNotes  String?   @map("display_notes")
+
+  bookings Booking[]
+  scans    Scan[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("products")
+}
+
+model Booking {
+  id             String        @id @default(cuid())
+  slotId         String        @map("slot_id")
+  slot           Slot          @relation("SlotHistory", fields: [slotId], references: [id])
+  productId      String        @map("product_id")
+  product        Product       @relation(fields: [productId], references: [id])
+  sellerId       String        @map("seller_id")
+  seller         Seller        @relation(fields: [sellerId], references: [id])
+  tariffId       String        @map("tariff_id")
+  tariff         Tariff        @relation(fields: [tariffId], references: [id])
+  status         BookingStatus @default(PENDING)
+  startDate      DateTime      @map("start_date")
+  endDate        DateTime      @map("end_date")
+  totalAmount    Decimal       @map("total_amount") @db.Decimal(10, 2)
+  paidAt         DateTime?     @map("paid_at")
+  trackingNumber String?       @map("tracking_number")
+
+  currentSlot    Slot?         @relation("CurrentBooking")
+
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+
+  @@map("bookings")
+}
+
+model Scan {
+  id        String   @id @default(cuid())
+  slotId    String   @map("slot_id")
+  slot      Slot     @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  productId String?  @map("product_id")
+  product   Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  utmSource String?  @map("utm_source")
+  utmShelf  String?  @map("utm_shelf")
+  utmItem   String?  @map("utm_item")
+  converted Boolean  @default(false)
+  scannedAt DateTime @default(now()) @map("scanned_at")
+
+  @@index([slotId, scannedAt])
+  @@index([productId])
+  @@map("scans")
+}
+
+model Tariff {
+  id           String   @id @default(cuid())
+  name         String
+  description  String?
+  durationDays Int      @map("duration_days")
+  price        Decimal  @db.Decimal(10, 2)
+  slotsCount   Int      @map("slots_count")
+  features     Json?
+  isActive     Boolean  @default(true) @map("is_active")
+
+  bookings     Booking[]
+
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("tariffs")
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String   @map("user_id")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  familyId  String   @map("family_id")
+  isRevoked Boolean  @default(false) @map("is_revoked")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
+}
+
+model LoginAttempt {
+  id           String   @id @default(cuid())
+  email        String
+  ipAddress    String   @map("ip_address")
+  isSuccessful Boolean  @default(false) @map("is_successful")
+  attemptedAt  DateTime @default(now()) @map("attempted_at")
+  user         User?    @relation(fields: [email], references: [email])
+
+  @@index([email, attemptedAt])
+  @@index([ipAddress, attemptedAt])
+  @@map("login_attempts")
+}
