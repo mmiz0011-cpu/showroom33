@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { API_BASE_URL } from '../../lib/api-config';
+import { getProductStatusLabel, getProductStatusColor } from '../../lib/statuses';
 
 interface User {
   id: string;
@@ -19,6 +20,9 @@ interface Product {
   wbUrl: string;
   ozonUrl: string;
   status: string;
+  trackingNumber?: string;
+  deliveryService?: string;
+  rejectionReason?: string;
 }
 
 interface Slot {
@@ -78,6 +82,35 @@ export default function DashboardPage() {
   const [expandedSlotId, setExpandedSlotId] = useState<string | null>(null);
   const [slotScanStats, setSlotScanStats] = useState<Record<string, any>>({});
   const [dateFilter, setDateFilter] = useState({ startDate: '', endDate: '' });
+
+  // Модалки для жизненного цикла товара
+  const [shipModal, setShipModal] = useState(false);
+  const [shippingProduct, setShippingProduct] = useState<any>(null);
+  const [shipForm, setShipForm] = useState({ trackingNumber: '', deliveryService: 'СДЭК' });
+  const [shipError, setShipError] = useState('');
+  const [shipSuccess, setShipSuccess] = useState('');
+
+  const [returnModal, setReturnModal] = useState(false);
+  const [returningProduct, setReturningProduct] = useState<any>(null);
+  const [rejectModal, setRejectModal] = useState(false);
+  const [rejectingProduct, setRejectingProduct] = useState<any>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectError, setRejectError] = useState('');
+
+  const [receiveModal, setReceiveModal] = useState(false);
+  const [receivingProduct, setReceivingProduct] = useState<any>(null);
+
+  const [readyModal, setReadyModal] = useState(false);
+  const [readyProduct, setReadyProduct] = useState<any>(null);
+
+  const [displayModal, setDisplayModal] = useState(false);
+  const [displayProduct, setDisplayProduct] = useState<any>(null);
+  const [displayPhotos, setDisplayPhotos] = useState('');
+  const [displayNotes, setDisplayNotes] = useState('');
+
+  const [pendingProducts, setPendingProducts] = useState<any[]>([]);
+  const [activeProducts, setActiveProducts] = useState<any[]>([]);
+
 
   const APP_URL = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
 
@@ -159,6 +192,13 @@ export default function DashboardPage() {
     }
     load();
   }, [router]);
+
+  useEffect(() => {
+    if (user?.role === 'FRANCHISEE' && point) {
+      loadPendingProducts();
+    }
+  }, [point, user]);
+
 
   useEffect(() => {
     const tok = localStorage.getItem('accessToken');
@@ -281,6 +321,199 @@ export default function DashboardPage() {
     }
   }
 
+  // Функции жизненного цикла товара
+
+  function openShipModal(product: any) {
+    setShippingProduct(product);
+    setShipForm({ trackingNumber: '', deliveryService: 'СДЭК' });
+    setShipModal(true);
+    setShipError('');
+    setShipSuccess('');
+  }
+
+  async function handleShipProduct(e: React.FormEvent) {
+    e.preventDefault();
+    if (!shippingProduct) return;
+    setShipError('');
+    const tok = localStorage.getItem('accessToken');
+    if (!tok) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/sellers/products/${shippingProduct.id}/ship`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+        body: JSON.stringify(shipForm),
+      });
+      if (res.ok) {
+        setShipSuccess('✅ Товар отправлен');
+        await loadProducts(tok);
+        setTimeout(() => setShipModal(false), 1500);
+      } else {
+        const data = await res.json();
+        setShipError(data.message || 'Ошибка');
+      }
+    } catch { setShipError('Ошибка сети'); }
+  }
+
+  function openReturnModal(product: any) {
+    setReturningProduct(product);
+    setReturnModal(true);
+  }
+
+  async function handleReturnProduct() {
+    if (!returningProduct) return;
+    const tok = localStorage.getItem('accessToken');
+    if (!tok) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/sellers/products/${returningProduct.id}/return`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tok}` },
+      });
+      if (res.ok) {
+        await loadProducts(tok);
+        setReturnModal(false);
+      } else {
+        alert('Не удалось отметить возврат');
+      }
+    } catch { alert('Ошибка сети'); }
+  }
+
+  
+  // Функции модерации для франчайзи
+  async function loadPendingProducts() {
+    if (!point) return;
+    const all: any[] = [];
+    for (const slot of (point.slots || [])) {
+      const prod = slot.currentBooking?.product;
+      if (prod && ['SUBMITTED','APPROVED','SHIPPING','DELIVERED','PREPARING'].includes(prod.status)) {
+        all.push({ ...prod, slotNumber: slot.number });
+      }
+    }
+    setPendingProducts(all.filter(p => p.status === 'SUBMITTED'));
+    setActiveProducts(all.filter(p => ['APPROVED','SHIPPING','DELIVERED','PREPARING'].includes(p.status)));
+  }
+
+  async function handleApprove(productId: string) {
+    const tok = localStorage.getItem('accessToken');
+    if (!tok) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/sellers/products/${productId}/approve`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tok}` },
+      });
+      if (res.ok) {
+        await loadPendingProducts();
+        alert('✅ Товар одобрен');
+      } else {
+        const data = await res.json();
+        alert(data.message || 'Ошибка одобрения');
+      }
+    } catch { alert('Ошибка сети'); }
+  }
+
+  function openRejectModal(product: any) {
+    setRejectingProduct(product);
+    setRejectReason('');
+    setRejectError('');
+    setRejectModal(true);
+  }
+
+  async function handleReject(e: React.FormEvent) {
+    e.preventDefault();
+    if (!rejectingProduct || !rejectReason) return;
+    setRejectError('');
+    const tok = localStorage.getItem('accessToken');
+    if (!tok) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/sellers/products/${rejectingProduct.id}/reject`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+        body: JSON.stringify({ reason: rejectReason }),
+      });
+      if (res.ok) {
+        await loadPendingProducts();
+        setRejectModal(false);
+      } else {
+        const data = await res.json();
+        setRejectError(data.message || 'Ошибка');
+      }
+    } catch { setRejectError('Ошибка сети'); }
+  }
+
+  function openReceiveModal(product: any) {
+    setReceivingProduct(product);
+    setReceiveModal(true);
+  }
+
+  async function handleReceive() {
+    if (!receivingProduct) return;
+    const tok = localStorage.getItem('accessToken');
+    if (!tok) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/sellers/products/${receivingProduct.id}/receive`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tok}` },
+      });
+      if (res.ok) {
+        await loadPendingProducts();
+        setReceiveModal(false);
+      } else {
+        alert('Не удалось отметить получение');
+      }
+    } catch { alert('Ошибка сети'); }
+  }
+
+  function openReadyModal(product: any) {
+    setReadyProduct(product);
+    setReadyModal(true);
+  }
+
+  async function handleReady() {
+    if (!readyProduct) return;
+    const tok = localStorage.getItem('accessToken');
+    if (!tok) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/sellers/products/${readyProduct.id}/ready`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tok}` },
+      });
+      if (res.ok) {
+        await loadPendingProducts();
+        setReadyModal(false);
+      } else {
+        alert('Не удалось отметить подготовку');
+      }
+    } catch { alert('Ошибка сети'); }
+  }
+
+  function openDisplayModal(product: any) {
+    setDisplayProduct(product);
+    setDisplayPhotos('');
+    setDisplayNotes('');
+    setDisplayModal(true);
+  }
+
+  async function handleDisplay(e: React.FormEvent) {
+    e.preventDefault();
+    if (!displayProduct) return;
+    const tok = localStorage.getItem('accessToken');
+    if (!tok) return;
+    const photos = displayPhotos.split('\n').filter((url: string) => url.trim());
+    try {
+      const res = await fetch(`${API_BASE_URL}/sellers/products/${displayProduct.id}/display`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+        body: JSON.stringify({ photos, notes: displayNotes || undefined }),
+      });
+      if (res.ok) {
+        await loadPendingProducts();
+        setDisplayModal(false);
+      } else {
+        const data = await res.json();
+        alert(data.message || 'Ошибка');
+      }
+    } catch { alert('Ошибка сети'); }
+  }
+
   function getStatusBadge(status: string) {
     const map: Record<string, string> = { FREE: 'bg-green-100 text-green-700', RESERVED: 'bg-yellow-100 text-yellow-700', ACTIVE: 'bg-blue-100 text-blue-700', ARCHIVED: 'bg-gray-100 text-gray-500' };
     const labels: Record<string, string> = { FREE: 'Свободен', RESERVED: 'Занят', ACTIVE: 'Активен', ARCHIVED: 'Архив' };
@@ -314,11 +547,12 @@ export default function DashboardPage() {
       <div className="max-w-6xl mx-auto px-6 py-6">
         <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
           <h2 className="text-lg font-semibold text-gray-900 mb-1">Добро пожаловать, {user.email}</h2>
-          <p className="text-sm text-gray-600">Роль: <span className="font-medium">{user.role === 'SELLER' ? 'Селлер' : user.role === 'FRANCHISEE' ? 'Франчайзи' : user.role}</span></p>
+          <p className="text-sm text-gray-600">Роль: <span className="font-medium">{user.role === 'SELLER' ? 'Продавец' : user.role === 'FRANCHISEE' ? 'Франчайзи' : user.role}</span></p>
           {user.seller && <p className="text-sm text-gray-600">Бренд: <span className="font-medium">{user.seller.brandName || 'Не указан'}</span></p>}
           {user.franchisee && <p className="text-sm text-gray-600">Компания: <span className="font-medium">{user.franchisee.companyName || 'Не указана'}</span>{user.franchisee.city && <span className="ml-2">· {user.franchisee.city}</span>}</p>}
         </div>
 
+        {/* ===== ФРАНЧАЙЗИ ===== */}
         {user.role === 'FRANCHISEE' && (
           <>
             {pointStats && (
@@ -337,9 +571,6 @@ export default function DashboardPage() {
                     <button onClick={() => setDateFilter({ startDate: '', endDate: '' })} className="px-3 py-1 text-sm bg-gray-100 text-gray-700 rounded hover:bg-gray-200">Сбросить</button>
                   </div>
                 </div>
-                {pointStats.period?.startDate && (
-                  <p className="text-xs text-gray-500 mb-3">Период: {new Date(pointStats.period.startDate).toLocaleDateString('ru-RU')} — {pointStats.period.endDate ? new Date(pointStats.period.endDate).toLocaleDateString('ru-RU') : 'сейчас'}</p>
-                )}
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                   <div className="p-3 bg-gray-50 rounded-lg">
                     <p className="text-xs text-gray-600">Всего сканирований</p>
@@ -500,6 +731,77 @@ export default function DashboardPage() {
           </>
         )}
 
+        {/* ===== СЕЛЛЕР ===== */}
+        
+            {/* Товары на модерации */}
+            {pendingProducts.length > 0 && (
+              <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
+                <h3 className="text-base font-semibold text-gray-900 mb-3">📋 Товары на модерации ({pendingProducts.length})</h3>
+                <div className="space-y-2">
+                  {pendingProducts.map((p: any) => (
+                    <div key={p.id} className="p-4 border border-yellow-200 bg-yellow-50 rounded-lg">
+                      <div className="flex justify-between items-start mb-2">
+                        <div>
+                          <p className="font-medium text-gray-900">{p.name}</p>
+                          <p className="text-xs text-gray-600">Бренд: {p.seller?.brandName || '—'}</p>
+                          <p className="text-xs text-gray-600">Слот: {p.slotNumber}</p>
+                          {p.description && <p className="text-xs text-gray-700 mt-1">{p.description}</p>}
+                        </div>
+                        <span className="text-xs px-2 py-1 rounded-full bg-yellow-200 text-yellow-800">На модерации</span>
+                      </div>
+                      <div className="flex gap-2 mt-3">
+                        <button onClick={() => handleApprove(p.id)} className="text-xs bg-green-600 text-white px-3 py-1.5 rounded hover:bg-green-700">✅ Одобрить</button>
+                        <button onClick={() => openRejectModal(p)} className="text-xs bg-red-600 text-white px-3 py-1.5 rounded hover:bg-red-700">❌ Отклонить</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Активные товары (в процессе) */}
+            {activeProducts.length > 0 && (
+              <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
+                <h3 className="text-base font-semibold text-gray-900 mb-3">📦 Товары в процессе ({activeProducts.length})</h3>
+                <div className="space-y-2">
+                  {activeProducts.map((p: any) => {
+                    const statusLabel = getProductStatusLabel(p.status);
+                    const statusColor = getProductStatusColor(p.status);
+                    return (
+                      <div key={p.id} className="p-4 border border-gray-200 rounded-lg">
+                        <div className="flex justify-between items-start mb-2">
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <p className="font-medium text-gray-900">{p.name}</p>
+                              <span className={`text-xs px-2 py-0.5 rounded-full ${statusColor}`}>{statusLabel}</span>
+                            </div>
+                            <p className="text-xs text-gray-600">Бренд: {p.seller?.brandName || '—'}</p>
+                            <p className="text-xs text-gray-600">Слот: {p.slotNumber}</p>
+                            {p.trackingNumber && <p className="text-xs text-gray-500">Трек: {p.trackingNumber} ({p.deliveryService})</p>}
+                            {p.rejectionReason && <p className="text-xs text-red-600 mt-1">Причина отказа: {p.rejectionReason}</p>}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-2 mt-3">
+                          {p.status === 'APPROVED' && (
+                            <span className="text-xs text-green-600 px-2 py-1">⏳ Ожидается отправка селлером...</span>
+                          )}
+                          {p.status === 'SHIPPING' && (
+                            <button onClick={() => openReceiveModal(p)} className="text-xs bg-indigo-600 text-white px-3 py-1.5 rounded hover:bg-indigo-700">📥 Отметить получение</button>
+                          )}
+                          {p.status === 'DELIVERED' && (
+                            <button onClick={() => openReadyModal(p)} className="text-xs bg-purple-600 text-white px-3 py-1.5 rounded hover:bg-purple-700">✨ Готовится к выставке</button>
+                          )}
+                          {p.status === 'PREPARING' && (
+                            <button onClick={() => openDisplayModal(p)} className="text-xs bg-emerald-600 text-white px-3 py-1.5 rounded hover:bg-emerald-700">🖼️ На витрину + фотоотчёт</button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
         {user.role === 'SELLER' && (
           <>
             {sellerStats && (
@@ -518,9 +820,6 @@ export default function DashboardPage() {
                     <button onClick={() => setDateFilter({ startDate: '', endDate: '' })} className="px-3 py-1 text-sm bg-gray-100 text-gray-700 rounded hover:bg-gray-200">Сбросить</button>
                   </div>
                 </div>
-                {sellerStats.period?.startDate && (
-                  <p className="text-xs text-gray-500 mb-3">Период: {new Date(sellerStats.period.startDate).toLocaleDateString('ru-RU')} — {sellerStats.period.endDate ? new Date(sellerStats.period.endDate).toLocaleDateString('ru-RU') : 'сейчас'}</p>
-                )}
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                   <div className="p-3 bg-gray-50 rounded-lg">
                     <p className="text-xs text-gray-600">Всего сканирований</p>
@@ -541,41 +840,7 @@ export default function DashboardPage() {
                 </div>
               </div>
             )}
-            {sellerStats?.scansByProduct && sellerStats.scansByProduct.length > 0 && (
-              <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
-                <h3 className="text-base font-semibold text-gray-900 mb-3">📦 Сканирования по товарам</h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  {sellerStats.scansByProduct.map((item: any) => (
-                    <div key={item.id} className="flex justify-between items-center p-3 bg-gray-50 rounded-lg">
-                      <div>
-                        <p className="font-medium text-gray-900 text-sm">{item.name}</p>
-                        <p className="text-xs text-gray-500">Промокод: {item.scans[0]?.product?.promoCode || '—'}</p>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-xl font-bold text-gray-900">{item.count}</p>
-                        <p className="text-xs text-gray-500">скан.</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-            {sellerStats?.recentScans && sellerStats.recentScans.length > 0 && (
-              <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
-                <h3 className="text-base font-semibold text-gray-900 mb-3">🕐 Последние сканирования</h3>
-                <div className="space-y-1 max-h-64 overflow-y-auto">
-                  {sellerStats.recentScans.map((scan: any) => (
-                    <div key={scan.id} className="flex justify-between items-center p-2 border-b border-gray-100 last:border-0">
-                      <div>
-                        <p className="font-medium text-gray-900 text-sm">{scan.product?.name || 'Товар удалён'}</p>
-                        <p className="text-xs text-gray-500">Слот {scan.slot?.number || '?'} · Промокод: {scan.product?.promoCode || '—'}</p>
-                      </div>
-                      <p className="text-xs text-gray-500">{formatDateTime(scan.scannedAt)}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+
             <div className="bg-white rounded-xl shadow-sm p-5 mb-5">
               <h3 className="text-base font-semibold text-gray-900 mb-3">➕ Добавить товар</h3>
               {formError && <div className="mb-3 p-2 bg-red-50 border border-red-200 rounded text-red-700 text-sm">{formError}</div>}
@@ -597,27 +862,59 @@ export default function DashboardPage() {
                 <button type="submit" disabled={submitting} className="bg-blue-600 text-white px-4 py-1.5 rounded text-sm font-medium hover:bg-blue-700 disabled:opacity-50">{submitting ? '...' : 'Добавить'}</button>
               </form>
             </div>
+
             <div className="bg-white rounded-xl shadow-sm p-5">
               <h3 className="text-base font-semibold text-gray-900 mb-3">📦 Мои товары ({products.length})</h3>
               {products.length === 0 ? (
                 <p className="text-gray-500 text-sm">Пока нет товаров</p>
               ) : (
                 <div className="space-y-2">
-                  {products.map((p) => (
-                    <div key={p.id} className="flex justify-between items-center p-3 border border-gray-200 rounded-lg">
-                      <div className="flex-1 min-w-0">
-                        <p className="font-medium text-gray-900 text-sm">{p.name}</p>
-                        <p className="text-xs text-gray-500">Промокод: {p.promoCode}</p>
-                        {p.wbUrl && <p className="text-xs text-purple-600 truncate">WB: {p.wbUrl}</p>}
-                        {p.ozonUrl && <p className="text-xs text-blue-600 truncate">Ozon: {p.ozonUrl}</p>}
+                  {products.map((p) => {
+                    const statusLabel = getProductStatusLabel(p.status);
+                    const statusColor = getProductStatusColor(p.status);
+                    return (
+                      <div key={p.id} className="p-4 border border-gray-200 rounded-lg">
+                        <div className="flex justify-between items-start mb-3 flex-wrap gap-2">
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap mb-1">
+                              <p className="font-medium text-gray-900 text-sm">{p.name}</p>
+                              <span className={`text-xs px-2 py-0.5 rounded-full ${statusColor}`}>{statusLabel}</span>
+                            </div>
+                            <p className="text-xs text-gray-500">Промокод: {p.promoCode}</p>
+                            {p.wbUrl && <p className="text-xs text-purple-600 truncate">WB: {p.wbUrl}</p>}
+                            {p.ozonUrl && <p className="text-xs text-blue-600 truncate">Ozon: {p.ozonUrl}</p>}
+                            {p.trackingNumber && <p className="text-xs text-gray-500">Трек: {p.trackingNumber} ({p.deliveryService || '—'})</p>}
+                            {p.rejectionReason && <p className="text-xs text-red-600 mt-1">Причина отказа: {p.rejectionReason}</p>}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <a href={`/label/${p.id}`} target="_blank" className="text-xs bg-purple-600 text-white px-2 py-1 rounded hover:bg-purple-700">🏷️ Этикетка</a>
+                          <button onClick={() => openEditModal(p)} className="text-xs bg-gray-100 text-gray-700 px-2 py-1 rounded hover:bg-gray-200">✏️ Редактировать</button>
+                          {p.status === 'DRAFT' && (
+                            <button onClick={() => openBookingModal(p)} className="text-xs bg-green-600 text-white px-2 py-1 rounded hover:bg-green-700">📅 Забронировать слот</button>
+                          )}
+                          {p.status === 'APPROVED' && (
+                            <button onClick={() => openShipModal(p)} className="text-xs bg-indigo-600 text-white px-2 py-1 rounded hover:bg-indigo-700">🚚 Отправил</button>
+                          )}
+                          {p.status === 'SHIPPING' && (
+                            <span className="text-xs text-blue-600 px-2 py-1">⏳ Ожидается получение франчайзи...</span>
+                          )}
+                          {p.status === 'DISPLAYED' && (
+                            <button onClick={() => openReturnModal(p)} className="text-xs bg-orange-600 text-white px-2 py-1 rounded hover:bg-orange-700">↩️ Забрать товар</button>
+                          )}
+                          {p.status === 'RETURNED' && (
+                            <span className="text-xs text-gray-500 px-2 py-1">✅ Товар возвращён</span>
+                          )}
+                          {p.status === 'REJECTED' && (
+                            <button onClick={() => openEditModal(p)} className="text-xs bg-gray-600 text-white px-2 py-1 rounded hover:bg-gray-700">✏️ Исправить</button>
+                          )}
+                          {p.status === 'SUBMITTED' && (
+                            <span className="text-xs text-yellow-600 px-2 py-1">⏳ На модерации у франчайзи</span>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2 flex-shrink-0">
-                        <span className={`text-xs px-2 py-0.5 rounded-full ${p.status === 'ACTIVE' ? 'bg-green-100 text-green-700' : p.status === 'DRAFT' ? 'bg-gray-100 text-gray-700' : 'bg-yellow-100 text-yellow-700'}`}>{p.status}</span>
-                        <button onClick={() => openEditModal(p)} className="text-xs bg-gray-100 text-gray-700 px-2 py-1 rounded hover:bg-gray-200">✏️</button>
-                        <button onClick={() => openBookingModal(p)} className="text-xs bg-green-600 text-white px-2 py-1 rounded hover:bg-green-700">Забронировать</button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -625,6 +922,7 @@ export default function DashboardPage() {
         )}
       </div>
 
+      {/* Модалка редактирования товара */}
       {editModal && editingProduct && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl shadow-xl max-w-lg w-full max-h-[90vh] overflow-y-auto">
@@ -666,6 +964,7 @@ export default function DashboardPage() {
         </div>
       )}
 
+      {/* Модалка бронирования */}
       {bookingModal && selectedProduct && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
@@ -713,6 +1012,171 @@ export default function DashboardPage() {
                   <button type="submit" disabled={!selectedSlot || !bookingDates.start || !bookingDates.end} className="flex-1 bg-blue-600 text-white py-1.5 rounded text-sm font-medium hover:bg-blue-700 disabled:opacity-50">Забронировать за 5000₽</button>
                 </div>
               </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Модалка отправки товара */}
+      {shipModal && shippingProduct && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full">
+            <div className="p-5">
+              <div className="flex justify-between items-start mb-4">
+                <div>
+                  <h3 className="text-lg font-semibold text-gray-900">Товар отправлен</h3>
+                  <p className="text-sm text-gray-600">{shippingProduct.name}</p>
+                </div>
+                <button onClick={() => setShipModal(false)} className="text-gray-400 hover:text-gray-600 text-2xl">×</button>
+              </div>
+              {shipError && <div className="mb-3 p-2 bg-red-50 border border-red-200 rounded text-red-700 text-sm">{shipError}</div>}
+              {shipSuccess && <div className="mb-3 p-2 bg-green-50 border border-green-200 rounded text-green-700 text-sm">{shipSuccess}</div>}
+              <form onSubmit={handleShipProduct} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Служба доставки *</label>
+                  <select value={shipForm.deliveryService} onChange={(e) => setShipForm({ ...shipForm, deliveryService: e.target.value })} className="w-full px-3 py-1.5 border border-gray-300 rounded text-sm">
+                    <option value="СДЭК">СДЭК</option>
+                    <option value="Почта России">Почта России</option>
+                    <option value="Boxberry">Boxberry</option>
+                    <option value="Другое">Другое</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Трек-номер *</label>
+                  <input type="text" value={shipForm.trackingNumber} onChange={(e) => setShipForm({ ...shipForm, trackingNumber: e.target.value })} required className="w-full px-3 py-1.5 border border-gray-300 rounded text-sm" placeholder="Например: 1234567890" />
+                </div>
+                <div className="flex gap-2 pt-2">
+                  <button type="button" onClick={() => setShipModal(false)} className="flex-1 bg-gray-100 text-gray-700 py-1.5 rounded text-sm font-medium hover:bg-gray-200">Отмена</button>
+                  <button type="submit" className="flex-1 bg-indigo-600 text-white py-1.5 rounded text-sm font-medium hover:bg-indigo-700">Подтвердить отправку</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Модалка возврата товара */}
+      
+      {/* Модалка отклонения товара */}
+      {rejectModal && rejectingProduct && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full">
+            <div className="p-5">
+              <div className="flex justify-between items-start mb-4">
+                <div>
+                  <h3 className="text-lg font-semibold text-gray-900">Отклонить товар</h3>
+                  <p className="text-sm text-gray-600">{rejectingProduct.name}</p>
+                </div>
+                <button onClick={() => setRejectModal(false)} className="text-gray-400 hover:text-gray-600 text-2xl">×</button>
+              </div>
+              {rejectError && <div className="mb-3 p-2 bg-red-50 border border-red-200 rounded text-red-700 text-sm">{rejectError}</div>}
+              <form onSubmit={handleReject} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Причина отклонения *</label>
+                  <textarea value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} required rows={3} className="w-full px-3 py-1.5 border border-gray-300 rounded text-sm" placeholder="Например: товар не соответствует описанию" />
+                </div>
+                <div className="flex gap-2 pt-2">
+                  <button type="button" onClick={() => setRejectModal(false)} className="flex-1 bg-gray-100 text-gray-700 py-1.5 rounded text-sm font-medium hover:bg-gray-200">Отмена</button>
+                  <button type="submit" className="flex-1 bg-red-600 text-white py-1.5 rounded text-sm font-medium hover:bg-red-700">Отклонить</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Модалка получения товара */}
+      {receiveModal && receivingProduct && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full">
+            <div className="p-5">
+              <div className="flex justify-between items-start mb-4">
+                <div>
+                  <h3 className="text-lg font-semibold text-gray-900">Товар получен</h3>
+                  <p className="text-sm text-gray-600">{receivingProduct.name}</p>
+                </div>
+                <button onClick={() => setReceiveModal(false)} className="text-gray-400 hover:text-gray-600 text-2xl">×</button>
+              </div>
+              <p className="text-sm text-gray-700 mb-4">Подтвердите, что вы физически получили товар от селлера.</p>
+              <div className="flex gap-2">
+                <button onClick={() => setReceiveModal(false)} className="flex-1 bg-gray-100 text-gray-700 py-2 rounded-lg font-medium hover:bg-gray-200">Отмена</button>
+                <button onClick={handleReceive} className="flex-1 bg-indigo-600 text-white py-2 rounded-lg font-medium hover:bg-indigo-700">Подтвердить получение</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Модалка подготовки товара */}
+      {readyModal && readyProduct && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full">
+            <div className="p-5">
+              <div className="flex justify-between items-start mb-4">
+                <div>
+                  <h3 className="text-lg font-semibold text-gray-900">Подготовка к выставке</h3>
+                  <p className="text-sm text-gray-600">{readyProduct.name}</p>
+                </div>
+                <button onClick={() => setReadyModal(false)} className="text-gray-400 hover:text-gray-600 text-2xl">×</button>
+              </div>
+              <p className="text-sm text-gray-700 mb-4">Товар подготовлен (поглажен, разложен) и готов к выставке?</p>
+              <div className="flex gap-2">
+                <button onClick={() => setReadyModal(false)} className="flex-1 bg-gray-100 text-gray-700 py-2 rounded-lg font-medium hover:bg-gray-200">Отмена</button>
+                <button onClick={handleReady} className="flex-1 bg-purple-600 text-white py-2 rounded-lg font-medium hover:bg-purple-700">Готов к выставке</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Модалка фотоотчёта */}
+      {displayModal && displayProduct && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full max-h-[90vh] overflow-y-auto">
+            <div className="p-5">
+              <div className="flex justify-between items-start mb-4">
+                <div>
+                  <h3 className="text-lg font-semibold text-gray-900">Фотоотчёт выставки</h3>
+                  <p className="text-sm text-gray-600">{displayProduct.name}</p>
+                </div>
+                <button onClick={() => setDisplayModal(false)} className="text-gray-400 hover:text-gray-600 text-2xl">×</button>
+              </div>
+              <form onSubmit={handleDisplay} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Ссылки на фото (по одной на строку)</label>
+                  <textarea value={displayPhotos} onChange={(e) => setDisplayPhotos(e.target.value)} rows={4} className="w-full px-3 py-1.5 border border-gray-300 rounded text-sm" placeholder="https://example.com/photo1.jpg&#10;https://example.com/photo2.jpg" />
+                  <p className="text-xs text-gray-500 mt-1">Загрузите фото на любой хостинг и вставьте ссылки</p>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Заметки (необязательно)</label>
+                  <textarea value={displayNotes} onChange={(e) => setDisplayNotes(e.target.value)} rows={2} className="w-full px-3 py-1.5 border border-gray-300 rounded text-sm" placeholder="Например: товар выставлен в зоне А1" />
+                </div>
+                <div className="flex gap-2 pt-2">
+                  <button type="button" onClick={() => setDisplayModal(false)} className="flex-1 bg-gray-100 text-gray-700 py-1.5 rounded text-sm font-medium hover:bg-gray-200">Отмена</button>
+                  <button type="submit" className="flex-1 bg-emerald-600 text-white py-1.5 rounded text-sm font-medium hover:bg-emerald-700">Выставить на витрину</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {returnModal && returningProduct && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full">
+            <div className="p-5">
+              <div className="flex justify-between items-start mb-4">
+                <div>
+                  <h3 className="text-lg font-semibold text-gray-900">Забрать товар</h3>
+                  <p className="text-sm text-gray-600">{returningProduct.name}</p>
+                </div>
+                <button onClick={() => setReturnModal(false)} className="text-gray-400 hover:text-gray-600 text-2xl">×</button>
+              </div>
+              <p className="text-sm text-gray-700 mb-4">Подтвердите, что вы забрали товар с витрины. Статус изменится на «Возвращён».</p>
+              <div className="flex gap-2">
+                <button onClick={() => setReturnModal(false)} className="flex-1 bg-gray-100 text-gray-700 py-2 rounded-lg font-medium hover:bg-gray-200">Отмена</button>
+                <button onClick={handleReturnProduct} className="flex-1 bg-orange-600 text-white py-2 rounded-lg font-medium hover:bg-orange-700">Подтвердить возврат</button>
+              </div>
             </div>
           </div>
         </div>

@@ -15,7 +15,7 @@ import { ScansModule } from './modules/scans/scans.module';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, envFilePath: ['.env'] }),
-    ThrottlerModule.forRoot([{ ttl: 60000, limit: 100 }]),
+    ThrottlerModule.forRoot([{ ttl: 60000, limit: 1000 }]),
     PrismaModule,
     HealthModule,
     AuthModule,

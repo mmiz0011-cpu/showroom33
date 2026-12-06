@@ -38,8 +38,14 @@ enum BookingStatus {
 
 enum ProductStatus {
   DRAFT
-  MODERATION
-  ACTIVE
+  SUBMITTED
+  APPROVED
+  REJECTED
+  SHIPPING
+  DELIVERED
+  PREPARING
+  DISPLAYED
+  RETURNED
   ARCHIVED
 }
 
@@ -135,11 +141,25 @@ model Product {
   promoCode   String        @unique @map("promo_code")
   status      ProductStatus @default(DRAFT)
 
-  bookings  Booking[]
-  scans     Scan[]
+  // Трекинг доставки
+  trackingNumber  String?    @map("tracking_number")
+  deliveryService String?    @map("delivery_service")
+  shippedAt       DateTime?  @map("shipped_at")
+  receivedAt      DateTime?  @map("received_at")
+  readyAt         DateTime?  @map("ready_at")
+  displayedAt     DateTime?  @map("displayed_at")
+  returnedAt      DateTime?  @map("returned_at")
+  rejectionReason String?    @map("rejection_reason")
 
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  // Фотоотчёт после выставки
+  displayPhotos String[]  @map("display_photos")
+  displayNotes  String?   @map("display_notes")
+
+  bookings Booking[]
+  scans    Scan[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("products")
 }

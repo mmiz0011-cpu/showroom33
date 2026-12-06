@@ -31,6 +31,7 @@ export class BookingsService {
     const product = await this.prisma.product.findUnique({ where: { id: dto.productId } });
     if (!product) throw new NotFoundException('Товар не найден');
     if (product.sellerId !== sellerId) throw new ForbiddenException('Товар не принадлежит этому селлеру');
+    if (product.status !== 'DRAFT') throw new BadRequestException('Можно бронировать только черновик товара');
 
     const slot = await this.prisma.slot.findUnique({ where: { id: dto.slotId }, include: { point: true } });
     if (!slot) throw new NotFoundException('Слот не найден');
@@ -42,13 +43,12 @@ export class BookingsService {
     if (startDate >= endDate) throw new BadRequestException('Дата начала должна быть раньше даты окончания');
     if (startDate < new Date()) throw new BadRequestException('Дата начала не может быть в прошлом');
 
-    // Максимум 3 недели аренды (наша бизнес-логика ротации)
     const days = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
     if (days > 21) throw new BadRequestException('Максимальный срок аренды — 3 недели');
 
     const tariff = await this.getOrCreateDefaultTariff();
 
-    // Создаём бронирование и привязываем к слоту в одной транзакции
+    // Транзакция: бронь + перевод товара в SUBMITTED + слот в RESERVED
     const [booking] = await this.prisma.$transaction(async (tx) => {
       const created = await tx.booking.create({
         data: {
@@ -66,6 +66,12 @@ export class BookingsService {
       await tx.slot.update({
         where: { id: dto.slotId },
         data: { status: 'RESERVED', currentBookingId: created.id },
+      });
+
+      // Товар уходит на модерацию к франчайзи
+      await tx.product.update({
+        where: { id: dto.productId },
+        data: { status: 'SUBMITTED' },
       });
 
       return [created];
@@ -93,6 +99,11 @@ export class BookingsService {
       await tx.slot.update({
         where: { id: booking.slotId },
         data: { status: 'FREE', currentBookingId: null },
+      });
+      // Возвращаем товар в черновик
+      await tx.product.update({
+        where: { id: booking.productId },
+        data: { status: 'DRAFT' },
       });
     });
 
