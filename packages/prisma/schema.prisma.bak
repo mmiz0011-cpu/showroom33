@@ -1,4 +1,5 @@
 // Prisma Schema для Showroom 33
+// Версия: slot-based billing (Фаза A)
 
 generator client {
   provider = "prisma-client-js"
@@ -47,6 +48,24 @@ enum ProductStatus {
   DISPLAYED
   RETURNED
   ARCHIVED
+}
+
+enum Category {
+  CLOTHING
+  SHOES
+  PERFUME
+}
+
+enum PlacementMode {
+  FULL_GRID
+  DEMO
+}
+
+enum StorageStatus {
+  ACTIVE
+  PAID
+  RETURNED
+  DISPOSED
 }
 
 model User {
@@ -107,6 +126,61 @@ model Point {
   @@map("points")
 }
 
+// Тип физического места: вешалка / обувная полка / витрина
+model SlotType {
+  id          String   @id @default(cuid())
+  code        String   @unique // HANGER | SHOE_SHELF | SHOWCASE
+  name        String
+  demoAllowed Boolean  @default(false) @map("demo_allowed")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  rates SlotRate[]
+  slots Slot[]
+
+  @@map("slot_types")
+}
+
+// Ставки: тип слота x срок. Все суммы редактируются в админке.
+// Цены глобальные для всех франчайзи.
+model SlotRate {
+  id                String   @id @default(cuid())
+  slotTypeId        String   @map("slot_type_id")
+  slotType          SlotType @relation(fields: [slotTypeId], references: [id], onDelete: Cascade)
+  durationWeeks     Int      @map("duration_weeks") // 2 | 4
+  basePrice         Decimal  @db.Decimal(10, 2) @map("base_price")
+  overSizeSurcharge Decimal  @default(0) @db.Decimal(10, 2) @map("over_size_surcharge")
+  demoPrice         Decimal? @db.Decimal(10, 2) @map("demo_price") // null = демо запрещено
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@unique([slotTypeId, durationWeeks])
+  @@map("slot_rates")
+}
+
+// Глобальные настройки биллинга (одна строка-синглтон)
+model BillingConfig {
+  id               String   @id @default("global")
+  baseSizeN        Int      @default(5) @map("base_size_n")
+  storagePricePerWeek Decimal @default(0) @db.Decimal(10, 2) @map("storage_price_per_week")
+  initialDemoQuota Int      @default(3) @map("initial_demo_quota")
+  demoCooldownDays Int      @default(30) @map("demo_cooldown_days")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  @@map("billing_config")
+}
+
+// Справочник-подсказка размеров для UI (селлер может ввести свой)
+model SizeValue {
+  id    String @id @default(cuid())
+  label String @unique
+  sort  Int    @default(0)
+
+  @@map("size_values")
+}
+
 model Slot {
   id        String     @id @default(cuid())
   pointId   String     @map("point_id")
@@ -116,17 +190,37 @@ model Slot {
   status    SlotStatus @default(FREE)
   qrCodeUrl String?    @map("qr_code_url")
 
-  currentBookingId String?   @unique @map("current_booking_id")
+  slotTypeId String?   @map("slot_type_id")
+  slotType   SlotType? @relation(fields: [slotTypeId], references: [id])
+  x          Int? // координаты для будущей карты зала
+  y          Int?
+
+  currentBookingId String?   @map("current_booking_id")
   currentBooking   Booking?  @relation("CurrentBooking", fields: [currentBookingId], references: [id])
 
-  bookings Booking[] @relation("SlotHistory")
-  scans    Scan[]
+  bookings       Booking[]     @relation("SlotHistory")
+  bookingItems   BookingItem[]
+  scans          Scan[]
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@unique([pointId, number])
   @@map("slots")
+}
+
+// Размерная сетка товара
+model ProductSize {
+  id        String  @id @default(cuid())
+  productId String  @map("product_id")
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  label     String
+  sort      Int     @default(0)
+
+  bookingItems BookingItem[]
+
+  @@unique([productId, label])
+  @@map("product_sizes")
 }
 
 model Product {
@@ -140,6 +234,9 @@ model Product {
   ozonUrl     String?       @map("ozon_url")
   promoCode   String        @unique @map("promo_code")
   status      ProductStatus @default(DRAFT)
+
+  category      Category      @default(CLOTHING)
+  placementMode PlacementMode @default(FULL_GRID) @map("placement_mode")
 
   // Трекинг доставки
   trackingNumber  String?    @map("tracking_number")
@@ -155,6 +252,7 @@ model Product {
   displayPhotos String[]  @map("display_photos")
   displayNotes  String?   @map("display_notes")
 
+  sizes    ProductSize[]
   bookings Booking[]
   scans    Scan[]
 
@@ -166,14 +264,14 @@ model Product {
 
 model Booking {
   id             String        @id @default(cuid())
-  slotId         String        @map("slot_id")
-  slot           Slot          @relation("SlotHistory", fields: [slotId], references: [id])
+  slotId         String?       @map("slot_id") // legacy: только для исторических демо-данных
+  slot           Slot?         @relation("SlotHistory", fields: [slotId], references: [id])
   productId      String        @map("product_id")
   product        Product       @relation(fields: [productId], references: [id])
   sellerId       String        @map("seller_id")
   seller         Seller        @relation(fields: [sellerId], references: [id])
-  tariffId       String        @map("tariff_id")
-  tariff         Tariff        @relation(fields: [tariffId], references: [id])
+  tariffId       String?       @map("tariff_id") // legacy: только для исторических демо-данных
+  tariff         Tariff?       @relation(fields: [tariffId], references: [id])
   status         BookingStatus @default(PENDING)
   startDate      DateTime      @map("start_date")
   endDate        DateTime      @map("end_date")
@@ -181,12 +279,53 @@ model Booking {
   paidAt         DateTime?     @map("paid_at")
   trackingNumber String?       @map("tracking_number")
 
+  durationWeeks  Int?     @map("duration_weeks") // 2 | 4
+  isDemo         Boolean  @default(false) @map("is_demo")
+
   currentSlot    Slot?         @relation("CurrentBooking")
+
+  items          BookingItem[]
+  storageRecords StorageRecord[]
 
   createdAt      DateTime      @default(now()) @map("created_at")
   updatedAt      DateTime      @updatedAt @map("updated_at")
 
   @@map("bookings")
+}
+
+// Строка сметы: один слот под один размер
+model BookingItem {
+  id              String      @id @default(cuid())
+  bookingId       String      @map("booking_id")
+  booking         Booking     @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  slotId          String      @map("slot_id")
+  slot            Slot        @relation(fields: [slotId], references: [id])
+  productSizeId   String      @map("product_size_id")
+  productSize     ProductSize @relation(fields: [productSizeId], references: [id])
+  isOverSize      Boolean     @default(false) @map("is_over_size")
+  isDemo          Boolean     @default(false) @map("is_demo")
+  baseAmount      Decimal     @db.Decimal(10, 2) @map("base_amount")
+  surchargeAmount Decimal     @default(0) @db.Decimal(10, 2) @map("surcharge_amount")
+  lineTotal       Decimal     @db.Decimal(10, 2) @map("line_total")
+  createdAt       DateTime    @default(now()) @map("created_at")
+
+  @@unique([bookingId, slotId])
+  @@map("booking_items")
+}
+
+// Хранение товара после окончания брони
+model StorageRecord {
+  id         String        @id @default(cuid())
+  bookingId  String        @map("booking_id")
+  booking    Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  startDate  DateTime      @map("start_date")
+  weeksCount Int           @map("weeks_count")
+  amount     Decimal       @db.Decimal(10, 2)
+  status     StorageStatus @default(ACTIVE)
+  createdAt  DateTime      @default(now()) @map("created_at")
+  updatedAt  DateTime      @updatedAt @map("updated_at")
+
+  @@map("storage_records")
 }
 
 model Scan {
@@ -206,6 +345,7 @@ model Scan {
   @@map("scans")
 }
 
+// @deprecated - используется только для исторических демо-данных
 model Tariff {
   id           String   @id @default(cuid())
   name         String
@@ -229,7 +369,7 @@ model RefreshToken {
   token     String   @unique
   userId    String   @map("user_id")
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  familyId  String   @map("family_id")
+  familyId  String   @default(uuid()) @map("family_id")
   isRevoked Boolean  @default(false) @map("is_revoked")
   expiresAt DateTime @map("expires_at")
   createdAt DateTime @default(now()) @map("created_at")
