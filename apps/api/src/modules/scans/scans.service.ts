@@ -67,7 +67,7 @@ export class ScansService {
       include: { slot: true },
     });
 
-    const slotIds = bookings.map(b => b.slotId);
+    const slotIds = bookings.map(b => b.slotId).filter((id): id is string => id !== null);
     const dateFilter = this.buildDateFilter(filter?.startDate, filter?.endDate);
     const where = dateFilter
       ? { slotId: { in: slotIds }, scannedAt: dateFilter }

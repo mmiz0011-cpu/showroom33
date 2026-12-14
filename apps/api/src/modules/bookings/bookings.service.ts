@@ -96,10 +96,12 @@ export class BookingsService {
 
     await this.prisma.$transaction(async (tx) => {
       await tx.booking.update({ where: { id: bookingId }, data: { status: 'CANCELLED' } });
-      await tx.slot.update({
-        where: { id: booking.slotId },
-        data: { status: 'FREE', currentBookingId: null },
-      });
+      if (booking.slotId) {
+        await tx.slot.update({
+          where: { id: booking.slotId },
+          data: { status: 'FREE', currentBookingId: null },
+        });
+      }
       // Возвращаем товар в черновик
       await tx.product.update({
         where: { id: booking.productId },
